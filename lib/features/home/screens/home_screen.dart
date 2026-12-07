@@ -1,10 +1,11 @@
 import 'dart:ui';
 
+import 'package:auto/core/providers/car_status_provider.dart';
 import 'package:auto/core/providers/obd_connection_provider.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:auto/core/theme/spacing.dart';
-import 'package:auto/features/home/widgets/dialog_cara_menghubungkan.dart';
 import 'package:auto/features/home/widgets/home_app_bar.dart';
+import 'package:auto/features/shared/widgets/dialog_baca_lebih_lanjut.dart';
 import 'package:auto/features/shared/widgets/loading_overlay.dart';
 import 'package:auto/features/shared/widgets/obd_config_sheet.dart';
 import 'package:auto/features/shared/widgets/pilihan_koneksi.dart';
@@ -23,6 +24,28 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  Future<void> _connectWithConfig({
+    String? obdIp,
+    int? obdPort,
+    String? protocol,
+  }) async {
+    final obd = context.read<ObdConnectionProvider>();
+    final carStatus = context.read<CarStatusProvider>();
+
+    await obd.connect(
+      obdIp: obdIp,
+      obdPort: obdPort,
+      protocol: protocol,
+    );
+
+    if (!mounted) return;
+    carStatus.updateCarStatus(
+      hasError: obd.hasCoolantWarning,
+      dtcList: const [],
+      isConnected: obd.isConnected,
+    );
+  }
+
   Future<void> _showConnectionModal() async {
     await context.read<ObdConnectionProvider>().ensureSettingsLoaded();
     if (!mounted) return;
@@ -54,11 +77,11 @@ class _HomeScreenState extends State<HomeScreen> {
     );
 
     if (result != null && result.isWifi && mounted) {
-      await context.read<ObdConnectionProvider>().connect(
-            obdIp: result.ip,
-            obdPort: result.port,
-            protocol: result.protocol,
-          );
+      await _connectWithConfig(
+        obdIp: result.ip,
+        obdPort: result.port,
+        protocol: result.protocol,
+      );
     }
   }
 
@@ -67,9 +90,11 @@ class _HomeScreenState extends State<HomeScreen> {
       widget.onReadMoreTap!();
       return;
     }
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => const DialogCaraMenghubungkan()),
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const DialogBacaLebihLanjut(),
     );
   }
 
@@ -97,7 +122,7 @@ class _HomeScreenState extends State<HomeScreen> {
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.screenPadding),
               child: _ConnectionErrorBody(
                 errorMessage: obd.errorMessage ?? 'Gagal terhubung ke adapter OBD-II.',
-                onRetry: () => obd.connect(),
+                onRetry: () => _connectWithConfig(),
                 onOpenConfig: () => ObdConfigSheet.show(context),
                 onOpenRawLog: () => ObdConfigSheet.showRawLogModal(context),
                 onChooseConnection: _showConnectionModal,

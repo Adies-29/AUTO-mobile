@@ -1,3 +1,4 @@
+import 'package:auto/core/providers/car_status_provider.dart';
 import 'package:auto/core/providers/obd_connection_provider.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:auto/features/home/utils/telemetry_data.dart';
@@ -5,6 +6,7 @@ import 'package:auto/features/home/widgets/home_app_bar.dart';
 import 'package:auto/features/settings/widgets/detail_mobil.dart';
 import 'package:auto/features/shared/widgets/obd_config_sheet.dart';
 import 'package:auto/features/shared/widgets/obd_sync_status_badge.dart';
+import 'package:auto/features/shared/widgets/service_reminder.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -23,6 +25,17 @@ class HomeConnectedScreen extends StatelessWidget {
     this.onCarDetailTap,
     this.onDisconnectTap,
   });
+
+  Future<void> _handleDisconnect(BuildContext context) async {
+    final obd = context.read<ObdConnectionProvider>();
+    final carStatus = context.read<CarStatusProvider>();
+    await obd.disconnect();
+    carStatus.updateCarStatus(
+      hasError: false,
+      dtcList: const [],
+      isConnected: false,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -63,7 +76,14 @@ class HomeConnectedScreen extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               _ConnectionStatusLabel(connected: isConnected),
-              const ObdSyncStatusBadge(),
+              const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ObdSyncStatusBadge(),
+                  SizedBox(width: 8),
+                  ServiceReminderBell(),
+                ],
+              ),
             ],
           ),
           const SizedBox(height: 10),
@@ -124,7 +144,7 @@ class HomeConnectedScreen extends StatelessWidget {
                 child: SizedBox(
                   height: 46,
                   child: ElevatedButton.icon(
-                    onPressed: onDisconnectTap ?? () => context.read<ObdConnectionProvider>().disconnect(),
+                    onPressed: onDisconnectTap ?? () => _handleDisconnect(context),
                     icon: const Icon(Icons.link_off, size: 18),
                     label: const Text('Putuskan Koneksi'),
                     style: ElevatedButton.styleFrom(
@@ -194,7 +214,7 @@ class _CarShowcase extends StatelessWidget {
             bottom: 16,
             child: Image.asset(
               'assets/images/avanza.png',
-              height: 155,
+              height: 160,
               fit: BoxFit.contain,
               errorBuilder: (context, error, stackTrace) =>
                   const Icon(Icons.directions_car, size: 100, color: Colors.grey),
@@ -359,7 +379,7 @@ class _TelemetryGroupCard extends StatelessWidget {
         children: [
           for (var i = 0; i < items.length; i++) ...[
             if (i > 0) const SizedBox(width: 6),
-            Expanded(child: _TelemetryTile(item: items[i], boxHeight: 56)),
+            Expanded(child: _TelemetryTile(item: items[i], boxHeight: 72)),
           ],
         ],
       ),
@@ -388,7 +408,7 @@ class _TelemetryWideCard extends StatelessWidget {
         children: [
           for (var i = 0; i < items.length; i++) ...[
             if (i > 0) const SizedBox(width: 6),
-            Expanded(child: _TelemetryTile(item: items[i], boxHeight: 31)),
+            Expanded(child: _TelemetryTile(item: items[i], boxHeight: 52)),
           ],
         ],
       ),
@@ -418,7 +438,7 @@ class _TelemetryTile extends StatelessWidget {
           ),
           child: FittedBox(fit: BoxFit.scaleDown, child: _TelemetryValue(item)),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 6),
         Text(
           item.label,
           textAlign: TextAlign.center,

@@ -1,3 +1,4 @@
+import 'package:auto/core/providers/car_status_provider.dart';
 import 'package:auto/core/providers/obd_connection_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -7,6 +8,9 @@ import '../widgets/garasi.dart';
 import 'package:auto/features/shared/widgets/pilihan_koneksi.dart';
 import 'package:auto/features/liveData/screens/live_data_screen.dart';
 import 'package:auto/features/home/widgets/dialog_cara_menghubungkan.dart';
+import 'package:auto/features/shared/widgets/tanya_ai.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:auto/features/settings/widgets/reminder_settings_sheet.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -26,11 +30,37 @@ class SettingsScreen extends StatelessWidget {
     );
 
     if (result != null && result.isWifi && context.mounted) {
-      await context.read<ObdConnectionProvider>().connect(
-            obdIp: result.ip,
-            obdPort: result.port,
-            protocol: result.protocol,
-          );
+      final obd = context.read<ObdConnectionProvider>();
+      final carStatus = context.read<CarStatusProvider>();
+      await obd.connect(
+        obdIp: result.ip,
+        obdPort: result.port,
+        protocol: result.protocol,
+      );
+      if (context.mounted) {
+        carStatus.updateCarStatus(
+          hasError: obd.hasCoolantWarning,
+          dtcList: const [],
+          isConnected: obd.isConnected,
+        );
+      }
+    }
+  }
+
+  Future<void> _openWhatsApp() async {
+    const String phoneNumber = '6281217627226'; 
+    const String message = 'Halo Admin AUTO, saya butuh bantuan terkait aplikasi.';
+
+    final Uri url = Uri.parse(
+      'https://wa.me/$phoneNumber?text=${Uri.encodeComponent(message)}',
+    );
+
+    try {
+      if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
+        throw Exception('Tidak bisa membuka WhatsApp');
+      }
+    } catch (e) {
+      debugPrint('Error launching WhatsApp: $e');
     }
   }
 
@@ -68,6 +98,19 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 _buildDivider(),
                 _SettingsItem(
+                  icon: Icons.calendar_month_outlined,
+                  title: 'Atur Jadwal Servis',
+                  onTap: () {
+                    showModalBottomSheet(
+                      context: context,
+                      isScrollControlled: true,
+                      backgroundColor: Colors.transparent,
+                      builder: (context) => const ReminderSettingsSheet(),
+                    );
+                  },
+                ),
+                _buildDivider(),
+                _SettingsItem(
                   icon: Icons.sensors_outlined,
                   title: 'Sensor',
                   onTap: () {
@@ -100,13 +143,20 @@ class SettingsScreen extends StatelessWidget {
                 _SettingsItem(
                   icon: Icons.auto_awesome_outlined,
                   title: 'Tanya Ai',
-                  onTap: () {},
+                  onTap: () {
+                     Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const TanyaAiScreen(),
+                      ),
+                    );
+                  },
                 ),
                 _buildDivider(),
                 _SettingsItem(
                   icon: Icons.support_agent_outlined,
                   title: 'Support',
-                  onTap: () {},
+                  onTap: () => _openWhatsApp(), 
                 ),
                 _buildDivider(),
                 _SettingsItem(

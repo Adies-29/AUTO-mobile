@@ -1,5 +1,7 @@
 import 'package:auto/core/providers/auth_provider.dart';
+import 'package:auto/core/providers/car_status_provider.dart';
 import 'package:auto/core/providers/obd_connection_provider.dart';
+import 'package:auto/core/providers/reminder_provider.dart';
 import 'package:auto/features/home/screens/home_screen.dart';
 import 'package:auto/features/shared/widgets/loading_overlay.dart';
 import 'package:flutter/material.dart';
@@ -23,6 +25,8 @@ class MyApp extends StatelessWidget {
         ChangeNotifierProvider(
           create: (_) => ObdConnectionProvider()..ensureSettingsLoaded(),
         ),
+        ChangeNotifierProvider(create: (_) => CarStatusProvider()),
+        ChangeNotifierProvider(create: (_) => ReminderProvider()),
       ],
       child: MaterialApp(
         title: 'AUTO Mobile',

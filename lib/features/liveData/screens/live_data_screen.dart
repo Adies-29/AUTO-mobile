@@ -1,8 +1,10 @@
 import 'package:auto/core/obd/obd_telemetry_model.dart';
+import 'package:auto/core/providers/car_status_provider.dart';
 import 'package:auto/core/providers/obd_connection_provider.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:auto/features/shared/widgets/app_search_bar.dart';
 import 'package:auto/features/shared/widgets/my_app_bar.dart';
+import 'package:auto/features/shared/widgets/not_connected_state.dart';
 import 'package:auto/features/shared/widgets/obd_config_sheet.dart';
 import 'package:auto/features/shared/widgets/obd_sync_status_badge.dart';
 import 'package:flutter/material.dart';
@@ -83,8 +85,38 @@ class LiveDataScreenState extends State<LiveDataScreen> {
   @override
   Widget build(BuildContext context) {
     final obd = context.watch<ObdConnectionProvider>();
-    final sensors = _buildLiveSensors(obd.latestTelemetry);
+    final carStatus = context.watch<CarStatusProvider>();
+    final isConnected = obd.isConnected || carStatus.isConnected;
 
+    final appBar = MyAppBar(
+      title: 'Live Data',
+      actions: [
+        IconButton(
+          tooltip: 'Lihat Raw ELM327 Log',
+          icon: const Icon(Icons.terminal, color: AppColors.black),
+          onPressed: () => ObdConfigSheet.showRawLogModal(context),
+        ),
+        IconButton(
+          tooltip: 'Konfigurasi OBD & Backend',
+          icon: const Icon(Icons.tune_rounded, color: AppColors.black),
+          onPressed: () => ObdConfigSheet.show(context),
+        ),
+      ],
+    );
+
+    if (!isConnected) {
+      return Scaffold(
+        backgroundColor: Colors.white,
+        appBar: appBar,
+        body: const NotConnectedState(
+          icon: Icons.monitor_heart_outlined,
+          message:
+              'Hubungkan mobil anda terlebih dahulu untuk melihat data sensor secara real-time.',
+        ),
+      );
+    }
+
+    final sensors = _buildLiveSensors(obd.latestTelemetry);
     final q = query.toLowerCase();
     final rows = sensors
         .where(
@@ -95,21 +127,7 @@ class LiveDataScreenState extends State<LiveDataScreen> {
         .toList();
 
     return Scaffold(
-      appBar: MyAppBar(
-        title: 'Live Data',
-        actions: [
-          IconButton(
-            tooltip: 'Lihat Raw ELM327 Log',
-            icon: const Icon(Icons.terminal, color: AppColors.black),
-            onPressed: () => ObdConfigSheet.showRawLogModal(context),
-          ),
-          IconButton(
-            tooltip: 'Konfigurasi OBD & Backend',
-            icon: const Icon(Icons.tune_rounded, color: AppColors.black),
-            onPressed: () => ObdConfigSheet.show(context),
-          ),
-        ],
-      ),
+      appBar: appBar,
       body: Column(
         children: [
           Padding(
