@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 
+import 'obd_dtc_parser.dart';
 import 'obd_pid_parser.dart';
 import 'obd_tcp_transport.dart';
 import 'obd_telemetry_model.dart';
@@ -41,6 +42,7 @@ class ObdWifiService {
   ObdTcpTransport? _transport;
   Future<void> _commandLock = Future<void>.value();
   bool _isPolling = false;
+  bool _isScanPaused = false;
   bool _disposed = false;
 
   Stream<ObdTelemetryData> get telemetryStream => _telemetryController.stream;
@@ -116,6 +118,50 @@ class ObdWifiService {
     return completer.future;
   }
 
+  /// Pauses PID polling cleanly, queries OBD-II Mode `03` DTCs via the sequential
+  /// command lock, and resumes polling automatically afterwards.
+  Future<List<String>> scanDtcs() async {
+    final transport = _transport;
+    if (transport == null || !transport.isConnected) {
+      throw ObdTransportException('Adapter OBD-II belum terhubung', code: 'NOT_CONNECTED');
+    }
+
+    _isScanPaused = true;
+    try {
+      final raw = await sendRawCommand('03', timeout: const Duration(seconds: 4));
+      final upper = raw.toUpperCase();
+      if (!upper.contains('NO DATA') &&
+          (upper.contains('UNABLE TO CONNECT') ||
+              upper.contains('ERROR') ||
+              upper.contains('?'))) {
+        throw ObdTransportException(
+          'ECU gagal membalas perintah Mode 03: ${raw.trim()}',
+          code: 'DTC_READ_FAILED',
+        );
+      }
+      return ObdDtcParser.parseMode03Response(raw);
+    } finally {
+      _isScanPaused = false;
+    }
+  }
+
+  /// Pauses PID polling briefly and issues OBD-II Mode `04` (Clear DTCs).
+  Future<bool> clearDtcs() async {
+    final transport = _transport;
+    if (transport == null || !transport.isConnected) {
+      throw ObdTransportException('Adapter OBD-II belum terhubung', code: 'NOT_CONNECTED');
+    }
+
+    _isScanPaused = true;
+    try {
+      final raw = await sendRawCommand('04', timeout: const Duration(seconds: 4));
+      final cleaned = ObdPidParser.cleanHexResponse(raw);
+      return cleaned.contains('44') || cleaned.contains('OK');
+    } finally {
+      _isScanPaused = false;
+    }
+  }
+
   void _startPollingLoop() {
     if (_isPolling || _disposed) return;
     _isPolling = true;
@@ -124,11 +170,16 @@ class ObdWifiService {
 
   Future<void> _pollForever() async {
     while (_isPolling && !_disposed && (_transport?.isConnected ?? false)) {
+      if (_isScanPaused) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        continue;
+      }
+
       final startedAt = DateTime.now();
 
       try {
         final data = await _pollSingleCycle();
-        if (!_disposed && !_telemetryController.isClosed) {
+        if (data != null && !_disposed && !_telemetryController.isClosed) {
           _telemetryController.add(data);
         }
       } catch (e) {
@@ -154,10 +205,14 @@ class ObdWifiService {
     _isPolling = false;
   }
 
-  Future<ObdTelemetryData> _pollSingleCycle() async {
+  Future<ObdTelemetryData?> _pollSingleCycle() async {
+    if (_isScanPaused) return null;
+
     // Core 5 PIDs
     final rpm = ObdPidParser.parseEngineRpm(await _queryPidSafe('010C'));
+    if (_isScanPaused) return null;
     final speed = ObdPidParser.parseVehicleSpeedKmh(await _queryPidSafe('010D'));
+    if (_isScanPaused) return null;
     final load = ObdPidParser.parseEngineLoadPct(await _queryPidSafe('0104'));
     final coolant = ObdPidParser.parseCoolantTempC(await _queryPidSafe('0105'));
 
@@ -167,6 +222,17 @@ class ObdWifiService {
       _trackSupport('0142', voltage != null);
     }
     voltage ??= ObdPidParser.parseAtrvVoltageV(await _queryPidSafe('ATRV'));
+
+    if (_isScanPaused) {
+      return ObdTelemetryData(
+        recordedAt: DateTime.now().toUtc(),
+        engineRpm: rpm,
+        vehicleSpeedKmh: speed,
+        engineLoadPct: load,
+        coolantTempC: coolant,
+        controlModuleVoltageV: voltage,
+      );
+    }
 
     // Optional PIDs (auto-disabled after 3 consecutive NO DATA responses)
     final intake = await _queryOptionalPid('010F', ObdPidParser.parseIntakeAirTempC);

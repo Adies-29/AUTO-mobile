@@ -1,28 +1,26 @@
-import 'package:auto/core/theme/colors.dart';
-import 'package:flutter/material.dart';
-import 'package:auto/features/diagnostic/screens/dialog_pengertian_diag.dart';
-import 'package:auto/features/diagnostic/screens/diagnostic_results_screen.dart';
-import 'package:auto/features/diagnostic/screens/models/dummy_dtc_data.dart';
-import 'package:provider/provider.dart';
 import 'package:auto/core/providers/car_status_provider.dart';
-import 'package:auto/features/shared/widgets/not_connected_state.dart'; // 👈 Import widget baru
+import 'package:auto/core/providers/obd_connection_provider.dart';
+import 'package:auto/core/providers/vehicles_provider.dart';
+import 'package:auto/features/diagnostic/screens/diagnostic_results_screen.dart';
+import 'package:auto/features/diagnostic/screens/dialog_pengertian_diag.dart';
+import 'package:auto/features/settings/widgets/history_scan.dart';
+import 'package:auto/features/shared/widgets/not_connected_state.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 class DiagnosticScreen extends StatelessWidget {
   const DiagnosticScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final carStatus = Provider.of<CarStatusProvider>(context);
-    
-    // Jika mobil SUDAH terhubung, otomatis tampilkan hasil scan
-    if (carStatus.isConnected) {
-      return DiagnosticResultsScreen(
-        dtcList: carStatus.hasError ? DummyDtcData.engineErrors : [], 
-        isTab: true, 
-      );
+    final obd = context.watch<ObdConnectionProvider>();
+    final carStatus = context.watch<CarStatusProvider>();
+    final activeVehicle = context.watch<VehiclesProvider>().activeVehicle;
+
+    if (obd.isConnected || carStatus.isConnected) {
+      return const DiagnosticResultsScreen(isTab: true);
     }
 
-    // 👇 Jika BELUM terhubung, tampilkan Empty State (tanpa tombol Scan) 👇
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
@@ -39,6 +37,19 @@ class DiagnosticScreen extends StatelessWidget {
           ),
         ),
         actions: [
+          if (activeVehicle != null)
+            IconButton(
+              tooltip: 'Riwayat Scan',
+              icon: const Icon(Icons.history, color: Colors.black, size: 26),
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => HistoryScanScreen(vehicle: activeVehicle),
+                  ),
+                );
+              },
+            ),
           Padding(
             padding: const EdgeInsets.only(right: 16.0),
             child: IconButton(
@@ -46,7 +57,9 @@ class DiagnosticScreen extends StatelessWidget {
               onPressed: () {
                 Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (context) => const DialogPengertianDiag()),
+                  MaterialPageRoute(
+                    builder: (context) => const DialogPengertianDiag(),
+                  ),
                 );
               },
             ),
@@ -54,8 +67,9 @@ class DiagnosticScreen extends StatelessWidget {
         ],
       ),
       body: const NotConnectedState(
-        icon: Icons.bluetooth_disabled_rounded,
-        message: 'Hubungkan mobil anda terlebih dahulu untuk memulai proses diagnostik.',
+        icon: Icons.wifi_off_rounded,
+        message:
+            'Hubungkan adaptor OBD-II Wi-Fi dan pilih mobil aktif terlebih dahulu untuk memindai DTC (Mode 03).',
       ),
     );
   }

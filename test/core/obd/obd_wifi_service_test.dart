@@ -52,6 +52,10 @@ class _FakeElm327Transport implements ObdTcpTransport {
         return '410580\r\r>';
       case '0142':
         return '41423714\r\r>';
+      case '03':
+        return '430203000562\r\r>';
+      case '04':
+        return '44\r\r>';
       default:
         return 'NO DATA\r\r>';
     }
@@ -107,6 +111,29 @@ void main() {
     }
 
     expect(service.rawLogs.length, equals(ObdWifiService.maxRawLogLines));
+    await service.dispose();
+  });
+
+  test('ObdWifiService.scanDtcs pauses polling cleanly and parses Mode 03 + clearDtcs Mode 04', () async {
+    final transport = _FakeElm327Transport();
+    final service = ObdWifiService(
+      transportFactory: (_) => transport,
+      pollInterval: const Duration(milliseconds: 50),
+    );
+
+    await service.connectAndStartPolling(
+      host: '192.168.0.10',
+      port: 35000,
+      bindToWifi: false,
+    );
+
+    final dtcs = await service.scanDtcs();
+    final cleared = await service.clearDtcs();
+
+    expect(dtcs, equals(['P0300', 'P0562']));
+    expect(cleared, isTrue);
+    expect(transport.sentCommands, containsAll(['03', '04']));
+
     await service.dispose();
   });
 }

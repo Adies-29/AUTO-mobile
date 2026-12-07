@@ -1,18 +1,14 @@
-import 'package:auto/core/providers/auth_provider.dart';
-import 'package:auto/core/providers/car_status_provider.dart';
-import 'package:auto/core/providers/obd_connection_provider.dart';
-import 'package:auto/core/providers/reminder_provider.dart';
+import 'package:auto/core/providers/app_providers.dart';
+import 'package:auto/core/theme/colors.dart';
+import 'package:auto/core/theme/theme.dart';
+import 'package:auto/features/diagnostic/screens/diagnostic_screen.dart';
 import 'package:auto/features/home/screens/home_screen.dart';
+import 'package:auto/features/liveData/screens/live_data_screen.dart';
+import 'package:auto/features/settings/screens/settings_screen.dart';
+import 'package:auto/features/shared/widgets/bottom_nav_bar.dart';
 import 'package:auto/features/shared/widgets/loading_overlay.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:auto/core/theme/colors.dart';
-import 'package:auto/core/theme/theme.dart';
-import 'package:auto/features/shared/widgets/bottom_nav_bar.dart';
-import 'package:auto/features/liveData/screens/live_data_screen.dart';
-import 'package:auto/features/diagnostic/screens/diagnostic_screen.dart';
-import 'package:auto/features/settings/screens/settings_screen.dart';
-
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
@@ -20,21 +16,14 @@ class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MultiProvider(
-      providers: [
-        ChangeNotifierProvider(create: (_) => AuthProvider()),
-        ChangeNotifierProvider(
-          create: (_) => ObdConnectionProvider()..ensureSettingsLoaded(),
-        ),
-        ChangeNotifierProvider(create: (_) => CarStatusProvider()),
-        ChangeNotifierProvider(create: (_) => ReminderProvider()),
-      ],
+      providers: buildAppProviders(),
       child: MaterialApp(
         title: 'AUTO Mobile',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.theme,
-        home: LoadingOverlay(
+        home: const LoadingOverlay(
           isLoading: false,
-          child: const MyAppScreen(),
+          child: MyAppScreen(),
         ),
       ),
     );
@@ -73,7 +62,7 @@ class _MyAppScreenState extends State<MyAppScreen> {
             borderRadius: BorderRadius.circular(30),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.06), // Menggunakan withOpacity
+                color: Colors.black.withValues(alpha: 0.06),
                 blurRadius: 15,
                 offset: const Offset(0, 5),
               ),
@@ -91,4 +80,3 @@ class _MyAppScreenState extends State<MyAppScreen> {
     );
   }
 }
-

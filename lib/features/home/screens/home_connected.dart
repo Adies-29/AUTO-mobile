@@ -1,5 +1,6 @@
 import 'package:auto/core/providers/car_status_provider.dart';
 import 'package:auto/core/providers/obd_connection_provider.dart';
+import 'package:auto/core/providers/vehicles_provider.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:auto/features/home/utils/telemetry_data.dart';
 import 'package:auto/features/home/widgets/home_app_bar.dart';
@@ -40,6 +41,8 @@ class HomeConnectedScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final obd = context.watch<ObdConnectionProvider>();
+    final activeVehicle = context.watch<VehiclesProvider>().activeVehicle;
+    final resolvedCarName = activeVehicle?.displayName ?? carName;
     final telemetry = obd.latestTelemetry;
     final hasWarning = obd.hasCoolantWarning;
 
@@ -90,9 +93,17 @@ class HomeConnectedScreen extends StatelessWidget {
           const _CarShowcase(),
           const SizedBox(height: 10),
           CarInfoCard(
-            carName: carName,
+            carName: resolvedCarName,
             hasWarning: hasWarning,
-            onDetailTap: onCarDetailTap,
+            onDetailTap: onCarDetailTap ??
+                () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => DetailMobilScreen(vehicle: activeVehicle),
+                    ),
+                  );
+                },
           ),
           const SizedBox(height: 16),
           _TelemetryRowOne(

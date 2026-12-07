@@ -15,7 +15,7 @@ enum BackendSyncStatus {
   backendOffline,
 }
 
-typedef SocketFactory = sio.Socket Function(String url);
+typedef SocketFactory = sio.Socket Function(String url, {String? accessToken});
 
 /// Synchronizes live OBD-II telemetry to the NestJS backend via Socket.IO (/telemetry)
 /// with local buffering (up to 500 records) and HTTP batch fallback (/api/v1/telemetry/ingest).
@@ -23,6 +23,7 @@ class TelemetrySyncService {
   TelemetrySyncService({
     http.Client? httpClient,
     SocketFactory? socketFactory,
+    this.tokenProvider,
     this.onStatusChanged,
   })  : _httpClient = httpClient ?? http.Client(),
         _socketFactory = socketFactory ?? _defaultSocketFactory;
@@ -31,20 +32,21 @@ class TelemetrySyncService {
   static const int maxBatchSize = 50;
   static const Duration httpTimeout = Duration(seconds: 4);
 
-  static sio.Socket _defaultSocketFactory(String url) {
-    return sio.io(
-      url,
-      sio.OptionBuilder()
-          .setTransports(['websocket'])
-          .enableForceNew()
-          .disableAutoConnect()
-          .enableReconnection()
-          .build(),
-    );
+  static sio.Socket _defaultSocketFactory(String url, {String? accessToken}) {
+    final builder = sio.OptionBuilder()
+        .setTransports(['websocket'])
+        .enableForceNew()
+        .disableAutoConnect()
+        .enableReconnection();
+    if (accessToken != null && accessToken.trim().isNotEmpty) {
+      builder.setAuth(<String, dynamic>{'token': accessToken.trim()});
+    }
+    return sio.io(url, builder.build());
   }
 
   final http.Client _httpClient;
   final SocketFactory _socketFactory;
+  String? Function()? tokenProvider;
   final VoidCallback? onStatusChanged;
 
   final ListQueue<ObdTelemetryPayload> _offlineBuffer =
@@ -53,6 +55,7 @@ class TelemetrySyncService {
   sio.Socket? _socket;
   String? _backendBaseUrl;
   String? _vehicleId;
+  String? _explicitAccessToken;
   String? _tripId;
   BackendSyncStatus _status = BackendSyncStatus.idle;
   String? _lastError;
@@ -65,14 +68,38 @@ class TelemetrySyncService {
   String? get activeTripId => _tripId;
   String? get lastError => _lastError;
 
+  void attachTokenProvider(String? Function() provider) {
+    tokenProvider = provider;
+  }
+
+  String? get _resolvedAccessToken {
+    final fromProvider = tokenProvider?.call()?.trim();
+    if (fromProvider != null && fromProvider.isNotEmpty) {
+      return fromProvider;
+    }
+    final explicit = _explicitAccessToken?.trim();
+    return (explicit != null && explicit.isNotEmpty) ? explicit : null;
+  }
+
+  Map<String, String> _buildJsonHeaders() {
+    final headers = <String, String>{'Content-Type': 'application/json'};
+    final token = _resolvedAccessToken;
+    if (token != null) {
+      headers['Authorization'] = 'Bearer $token';
+    }
+    return headers;
+  }
+
   Future<void> startSync({
     required String backendBaseUrl,
     required String vehicleId,
+    String? accessToken,
   }) async {
     await stopSync();
 
     _backendBaseUrl = backendBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
     _vehicleId = vehicleId.trim();
+    _explicitAccessToken = accessToken;
     _tripId = null;
     _lastError = null;
     _isActive = true;
@@ -93,7 +120,7 @@ class TelemetrySyncService {
       final response = await _httpClient
           .post(
             Uri.parse('$baseUrl/api/v1/telemetry/trips/start'),
-            headers: {'Content-Type': 'application/json'},
+            headers: _buildJsonHeaders(),
             body: jsonEncode({'vehicleId': vehicleId}),
           )
           .timeout(httpTimeout);
@@ -102,6 +129,9 @@ class TelemetrySyncService {
         final decoded = jsonDecode(response.body) as Map<String, dynamic>;
         _tripId = decoded['id'] as String?;
         _lastError = null;
+      } else if (response.statusCode == 401) {
+        _lastError = 'Autentikasi JWT gagal/kadaluarsa (401 Unauthorized). Silakan login ulang.';
+        _setStatus(BackendSyncStatus.offlineBuffered);
       } else {
         _lastError = 'Start trip gagal (${response.statusCode})';
         _setStatus(BackendSyncStatus.offlineBuffered);
@@ -119,7 +149,10 @@ class TelemetrySyncService {
     final vehicleId = _vehicleId;
     if (baseUrl == null || vehicleId == null) return;
 
-    final socket = _socketFactory('$baseUrl/telemetry');
+    final socket = _socketFactory(
+      '$baseUrl/telemetry',
+      accessToken: _resolvedAccessToken,
+    );
     _socket = socket;
 
     socket.onConnect((_) {
@@ -238,7 +271,7 @@ class TelemetrySyncService {
         final response = await _httpClient
             .post(
               Uri.parse('$baseUrl/api/v1/telemetry/ingest'),
-              headers: {'Content-Type': 'application/json'},
+              headers: _buildJsonHeaders(),
               body: jsonEncode({'logs': serialized}),
             )
             .timeout(httpTimeout);
@@ -251,6 +284,11 @@ class TelemetrySyncService {
           }
           _lastError = null;
           onStatusChanged?.call();
+        } else if (response.statusCode == 401) {
+          _lastError =
+              'Sesi login tidak valid (401 Unauthorized). Log disimpan di buffer lokal, silakan login ulang.';
+          _setStatus(BackendSyncStatus.offlineBuffered);
+          break;
         } else {
           _lastError = 'Batch ingest gagal (${response.statusCode})';
           break;
@@ -284,7 +322,7 @@ class TelemetrySyncService {
         await _httpClient
             .patch(
               Uri.parse('$baseUrl/api/v1/telemetry/trips/$tripId/end'),
-              headers: {'Content-Type': 'application/json'},
+              headers: _buildJsonHeaders(),
             )
             .timeout(httpTimeout);
       } catch (_) {

@@ -1,15 +1,18 @@
-import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
+import 'dart:async';
+
+import 'package:auto/core/providers/app_providers.dart';
 import 'package:auto/core/providers/auth_provider.dart';
-import 'package:auto/core/providers/car_status_provider.dart';
 import 'package:auto/core/providers/obd_connection_provider.dart';
-import 'package:auto/core/providers/reminder_provider.dart';
-import 'package:auto/features/home/screens/home_screen.dart';
-import 'package:auto/features/shared/widgets/bottom_nav_bar.dart';
-import 'package:auto/features/liveData/screens/live_data_screen.dart';
+import 'package:auto/core/providers/vehicles_provider.dart';
+import 'package:auto/features/auth/screens/login_screen.dart';
 import 'package:auto/features/diagnostic/screens/diagnostic_screen.dart';
+import 'package:auto/features/home/screens/home_screen.dart';
+import 'package:auto/features/liveData/screens/live_data_screen.dart';
 import 'package:auto/features/settings/screens/settings_screen.dart';
 import 'package:auto/features/shared/widgets/app_splash_loading.dart';
+import 'package:auto/features/shared/widgets/bottom_nav_bar.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 void main() {
   runApp(const MainApp());
@@ -21,14 +24,7 @@ class MainApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MultiProvider(
-      providers: [
-        ChangeNotifierProvider(create: (_) => AuthProvider()),
-        ChangeNotifierProvider(
-          create: (_) => ObdConnectionProvider()..ensureSettingsLoaded(),
-        ),
-        ChangeNotifierProvider(create: (_) => CarStatusProvider()),
-        ChangeNotifierProvider(create: (_) => ReminderProvider()),
-      ],
+      providers: buildAppProviders(),
       child: MaterialApp(
         title: 'AUTO Mobile',
         debugShowCheckedModeBanner: false,
@@ -71,9 +67,27 @@ class MainScreenState extends State<MainScreen> {
   @override
   void initState() {
     super.initState();
-    Future.delayed(const Duration(seconds: 3), () {
-      if (mounted) setState(() => _isAppLoading = false);
-    });
+    unawaited(_bootstrapSession());
+  }
+
+  Future<void> _bootstrapSession() async {
+    final obd = context.read<ObdConnectionProvider>();
+    final auth = context.read<AuthProvider>();
+    final vehicles = context.read<VehiclesProvider>();
+
+    await Future.wait<void>([
+      obd.ensureSettingsLoaded(),
+      auth.restoreSession(),
+      Future<void>.delayed(const Duration(milliseconds: 1200)),
+    ]);
+
+    if (!mounted) return;
+    if (auth.isLoggedIn && !auth.isOfflineSession) {
+      unawaited(vehicles.fetchVehicles());
+    } else if (auth.isLoggedIn) {
+      unawaited(vehicles.loadSelectedVehicleId());
+    }
+    setState(() => _isAppLoading = false);
   }
 
   @override
@@ -83,6 +97,11 @@ class MainScreenState extends State<MainScreen> {
         backgroundColor: Colors.black,
         body: AppSplashLoading(),
       );
+    }
+
+    final auth = context.watch<AuthProvider>();
+    if (!auth.isLoggedIn) {
+      return const LoginScreen(isRootGate: true);
     }
 
     return Scaffold(

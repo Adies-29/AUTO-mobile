@@ -1,48 +1,57 @@
-import 'package:flutter/material.dart';
-import 'package:auto/core/theme/colors.dart';
-import 'package:auto/features/shared/widgets/app_button.dart';
-import 'package:auto/features/shared/widgets/car_profile_card.dart';
-import 'package:auto/features/shared/widgets/my_app_bar.dart';
-import 'detail_mobil.dart'; 
-import 'dialog_tambah_mobil.dart'; // 👈 Import halaman form tambah mobil
+import 'dart:async';
 
-class Garasi extends StatelessWidget {
+import 'package:auto/core/models/vehicle_model.dart';
+import 'package:auto/core/providers/vehicles_provider.dart';
+import 'package:auto/core/theme/colors.dart';
+import 'package:auto/features/shared/widgets/my_app_bar.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import 'detail_mobil.dart';
+import 'dialog_tambah_mobil.dart';
+
+class Garasi extends StatefulWidget {
   const Garasi({super.key});
 
   @override
+  State<Garasi> createState() => _GarasiState();
+}
+
+class _GarasiState extends State<Garasi> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final provider = context.read<VehiclesProvider>();
+      if (provider.vehicles.isEmpty && !provider.isLoading) {
+        unawaited(provider.fetchVehicles());
+      }
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final provider = context.watch<VehiclesProvider>();
+    final vehicles = provider.vehicles;
+    final activeId = provider.activeVehicle?.id;
+
     return Scaffold(
       appBar: MyAppBar(title: 'Garasi Saya'),
       body: Column(
         children: [
-          const SizedBox(height: 16),
-          
-          // 👇 List Mobil (Untuk saat ini baru 1 data dummy) 👇
-          InkWell(
-            onTap: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => const DetailMobilScreen(),
-                ),
-              );
-            },
-            child: const CarProfileCard(
-              name: 'Avanza 2015',
-              imagePath: 'assets/images/avanza.png',
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: provider.fetchVehicles,
+              child: _buildBody(context, provider, vehicles, activeId),
             ),
           ),
-          
-          const Spacer(),
-          
-          // 👇 Tombol Tambah Mobil yang Baru 👇
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
             child: SizedBox(
               width: double.infinity,
               height: 50,
               child: ElevatedButton.icon(
-                // Arahkan ke halaman form TabBar yang baru kita buat
                 onPressed: () {
                   Navigator.push(
                     context,
@@ -61,7 +70,7 @@ class Garasi extends StatelessWidget {
                   ),
                 ),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primary, // Warna hitam elegan
+                  backgroundColor: AppColors.primary,
                   foregroundColor: Colors.white,
                   elevation: 0,
                   shape: RoundedRectangleBorder(
@@ -71,8 +80,300 @@ class Garasi extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 32),
         ],
+      ),
+    );
+  }
+
+  Widget _buildBody(
+    BuildContext context,
+    VehiclesProvider provider,
+    List<VehicleModel> vehicles,
+    String? activeId,
+  ) {
+    if (provider.isLoading && vehicles.isEmpty) {
+      return ListView(
+        children: const [
+          SizedBox(height: 160),
+          Center(child: CircularProgressIndicator()),
+        ],
+      );
+    }
+
+    if (provider.errorMessage != null && vehicles.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.all(24),
+        children: [
+          const SizedBox(height: 80),
+          const Icon(Icons.cloud_off_rounded, size: 56, color: AppColors.anomali),
+          const SizedBox(height: 14),
+          const Text(
+            'Gagal memuat data garasi',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+              color: AppColors.primary,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            provider.errorMessage!,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 13,
+              color: AppColors.secondary,
+            ),
+          ),
+          const SizedBox(height: 20),
+          Center(
+            child: OutlinedButton.icon(
+              onPressed: provider.fetchVehicles,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Coba Lagi'),
+            ),
+          ),
+        ],
+      );
+    }
+
+    if (vehicles.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.all(24),
+        children: const [
+          SizedBox(height: 90),
+          Icon(Icons.directions_car_outlined, size: 68, color: AppColors.secondary),
+          SizedBox(height: 16),
+          Text(
+            'Belum ada kendaraan di garasi',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 17,
+              fontWeight: FontWeight.bold,
+              color: AppColors.primary,
+            ),
+          ),
+          SizedBox(height: 8),
+          Text(
+            'Tambahkan mobil Anda sekarang untuk mulai memantau telemetri OBD-II dan riwayat diagnostik.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 13,
+              color: AppColors.secondary,
+              height: 1.5,
+            ),
+          ),
+        ],
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      itemCount: vehicles.length,
+      itemBuilder: (context, index) {
+        final vehicle = vehicles[index];
+        final isActive = vehicle.id == activeId;
+        return _VehicleGarageCard(
+          vehicle: vehicle,
+          isActive: isActive,
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => DetailMobilScreen(vehicle: vehicle),
+              ),
+            );
+          },
+          onSelectActive: () async {
+            await provider.selectActiveVehicle(vehicle);
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(context)
+              ..hideCurrentSnackBar()
+              ..showSnackBar(
+                SnackBar(
+                  content: Text(
+                    '${vehicle.displayName} (${vehicle.licensePlate}) dipilih sebagai Mobil Aktif',
+                  ),
+                ),
+              );
+          },
+        );
+      },
+    );
+  }
+}
+
+class _VehicleGarageCard extends StatelessWidget {
+  const _VehicleGarageCard({
+    required this.vehicle,
+    required this.isActive,
+    required this.onTap,
+    required this.onSelectActive,
+  });
+
+  final VehicleModel vehicle;
+  final bool isActive;
+  final VoidCallback onTap;
+  final VoidCallback onSelectActive;
+
+  Color _healthColor() {
+    if (vehicle.isCriticalHealth) return AppColors.anomali;
+    if (vehicle.isWarningHealth) return const Color(0xFFF59E0B);
+    return AppColors.success;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final healthColor = _healthColor();
+
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppColors.background,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(
+          color: isActive ? AppColors.blue : AppColors.border,
+          width: isActive ? 1.8 : 1,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.06),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(24),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            vehicle.displayTitle,
+                            style: const TextStyle(
+                              fontFamily: 'Manrope',
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.black,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            vehicle.licensePlate,
+                            style: const TextStyle(
+                              fontFamily: 'Manrope',
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.secondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    SizedBox(
+                      height: 68,
+                      child: Image.asset(
+                        'assets/images/avanza.png',
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, _, _) => const Icon(
+                          Icons.directions_car,
+                          size: 56,
+                          color: AppColors.secondary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: healthColor.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.favorite_rounded, size: 13, color: healthColor),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Skor ${vehicle.healthScore.toStringAsFixed(0)} • ${vehicle.healthStatus}',
+                            style: TextStyle(
+                              fontFamily: 'Manrope',
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: healthColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Spacer(),
+                    if (isActive)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: AppColors.blue.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.check_circle, size: 14, color: AppColors.blue),
+                            SizedBox(width: 4),
+                            Text(
+                              'Mobil Aktif',
+                              style: TextStyle(
+                                fontFamily: 'Manrope',
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.blue,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    else
+                      TextButton(
+                        onPressed: onSelectActive,
+                        style: TextButton.styleFrom(
+                          foregroundColor: AppColors.blue,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: const Text(
+                          'Jadikan Aktif',
+                          style: TextStyle(
+                            fontFamily: 'Manrope',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

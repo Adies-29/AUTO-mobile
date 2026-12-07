@@ -1,6 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:auto/core/providers/reminder_provider.dart';
+import 'package:auto/core/providers/vehicles_provider.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:auto/features/shared/widgets/dialog_kenapadaftar_mobil.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 class DialogTambahMobil extends StatelessWidget {
   const DialogTambahMobil({super.key});
@@ -60,9 +63,6 @@ class DialogTambahMobil extends StatelessWidget {
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// TAB 1: FORM MANUAL
-// ─────────────────────────────────────────────────────────────────────────────
 class _ManualFormTab extends StatefulWidget {
   const _ManualFormTab();
 
@@ -71,204 +71,375 @@ class _ManualFormTab extends StatefulWidget {
 }
 
 class _ManualFormTabState extends State<_ManualFormTab> {
-  final TextEditingController _carController = TextEditingController();
-  final TextEditingController _modelController = TextEditingController();
-  final TextEditingController _yearController = TextEditingController();
-  final TextEditingController _dateController = TextEditingController();
+  final _formKey = GlobalKey<FormState>();
+  final _plateController = TextEditingController();
+  final _brandController = TextEditingController();
+  final _modelController = TextEditingController();
+  final _yearController = TextEditingController();
+  final _vinController = TextEditingController();
+  final _ccController = TextEditingController();
+  final _odometerController = TextEditingController();
+  final _dateController = TextEditingController();
 
-  // State untuk mengunci (disable) kolom model & tahun
-  bool _isModelEnabled = true;
-  bool _isYearEnabled = true;
+  DateTime? _selectedOilDate;
 
-  // Data Dummy Mobil (Format Lengkap)
-  final List<Map<String, String>> _dummyCars = [
-    {'full': 'Toyota Avanza 2016', 'model': 'Avanza', 'year': '2016'},
-    {'full': 'Honda Brio 2018', 'model': 'Brio', 'year': '2018'},
-    {'full': 'Mitsubishi Xpander 2020', 'model': 'Xpander', 'year': '2020'},
-    {'full': 'Suzuki Ertiga 2019', 'model': 'Ertiga', 'year': '2019'},
-    {'full': 'Daihatsu Terios 2017', 'model': 'Terios', 'year': '2017'},
+  final List<Map<String, String>> _presetCars = const [
+    {'full': 'Toyota Avanza 2022', 'brand': 'Toyota', 'model': 'Avanza', 'year': '2022'},
+    {'full': 'Honda Brio 2023', 'brand': 'Honda', 'model': 'Brio', 'year': '2023'},
+    {'full': 'Mitsubishi Xpander 2021', 'brand': 'Mitsubishi', 'model': 'Xpander', 'year': '2021'},
+    {'full': 'Suzuki Ertiga 2020', 'brand': 'Suzuki', 'model': 'Ertiga', 'year': '2020'},
+    {'full': 'Daihatsu Terios 2022', 'brand': 'Daihatsu', 'model': 'Terios', 'year': '2022'},
   ];
 
-  // Fungsi DatePicker untuk Ganti Oli
+  @override
+  void dispose() {
+    _plateController.dispose();
+    _brandController.dispose();
+    _modelController.dispose();
+    _yearController.dispose();
+    _vinController.dispose();
+    _ccController.dispose();
+    _odometerController.dispose();
+    _dateController.dispose();
+    super.dispose();
+  }
+
   Future<void> _selectDate(BuildContext context) async {
-    final DateTime? picked = await showDatePicker(
+    final picked = await showDatePicker(
       context: context,
-      initialDate: DateTime.now(),
+      initialDate: _selectedOilDate ?? DateTime.now(),
       firstDate: DateTime(2000),
       lastDate: DateTime.now(),
       builder: (context, child) {
         return Theme(
           data: Theme.of(context).copyWith(
             colorScheme: const ColorScheme.light(
-              primary: AppColors.primary, 
-              onPrimary: Colors.white, 
-              onSurface: AppColors.primary, 
+              primary: AppColors.primary,
+              onPrimary: Colors.white,
+              onSurface: AppColors.primary,
             ),
           ),
           child: child!,
         );
       },
     );
-    if (picked != null) {
+    if (picked != null && mounted) {
       setState(() {
-        _dateController.text = "${picked.day}/${picked.month}/${picked.year}";
+        _selectedOilDate = picked;
+        _dateController.text = '${picked.day}/${picked.month}/${picked.year}';
       });
+    }
+  }
+
+  Future<void> _submit() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    final provider = context.read<VehiclesProvider>();
+    final reminder = context.read<ReminderProvider>();
+    final year = int.parse(_yearController.text.trim());
+    final cc = _ccController.text.trim().isEmpty
+        ? null
+        : int.tryParse(_ccController.text.trim());
+    final odometer = _odometerController.text.trim().isEmpty
+        ? null
+        : double.tryParse(_odometerController.text.trim());
+
+    try {
+      await provider.addVehicle(
+        licensePlate: _plateController.text.trim(),
+        brand: _brandController.text.trim(),
+        model: _modelController.text.trim(),
+        year: year,
+        vin: _vinController.text.trim().isEmpty ? null : _vinController.text.trim(),
+        engineCapacityCc: cc,
+        currentOdometerKm: odometer,
+      );
+
+      if (_selectedOilDate != null) {
+        reminder.setLastServiceDate(_selectedOilDate!);
+      }
+
+      if (!mounted) return;
+      Navigator.pop(context);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(content: Text('Mobil berhasil didaftarkan ke garasi')),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('Gagal mendaftarkan mobil: $e')),
+        );
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final isSubmitting = context.watch<VehiclesProvider>().isSubmitting;
+
     return Column(
       children: [
         Expanded(
           child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // 👇 KOLOM PILIH MOBIL (AUTOCOMPLETE) 👇
-                _buildLabel('Mobil Anda'),
-                const SizedBox(height: 8),
-                Autocomplete<Map<String, String>>(
-                  displayStringForOption: (option) => option['full']!,
-                  optionsBuilder: (TextEditingValue textEditingValue) {
-                    if (textEditingValue.text.isEmpty) {
-                      return _dummyCars;
-                    }
-                    return _dummyCars.where((option) {
-                      return option['full']!.toLowerCase().contains(textEditingValue.text.toLowerCase());
-                    });
-                  },
-                  
-                  // 👇 TAMBAHKAN ON-SELECTED DI SINI 👇
-                  onSelected: (Map<String, String> selection) {
-                    setState(() {
-                      _carController.text = selection['full']!;
-                      _modelController.text = selection['model']!;
-                      _yearController.text = selection['year']!;
-                      _isModelEnabled = false; // Kunci Model
-                      _isYearEnabled = false;  // Kunci Tahun
-                    });
-                  },
-
-                  fieldViewBuilder: (context, textEditingController, focusNode, onFieldSubmitted) {
-                    // Sinkronisasi controller
-                    if (textEditingController.text != _carController.text && _carController.text.isNotEmpty) {
-                      textEditingController.text = _carController.text;
-                    }
-                    
-                    return TextField(
-                      controller: textEditingController,
-                      focusNode: focusNode,
-                      style: const TextStyle(fontSize: 13, fontFamily: 'Manrope', color: AppColors.black),
-                      decoration: _buildInputDecoration('Pilih atau ketik Mobil (Cth: Honda Brio 2018)...'),
-                      
-                      // 👇 ON-CHANGED HANYA UNTUK DETEKSI KETIKAN MANUAL 👇
-                      onChanged: (text) {
-                        _carController.text = text;
-                        
-                        // Jika teks dikosongkan atau diubah manual, buka kunci kolom
-                        final matches = _dummyCars.where((car) => car['full']!.toLowerCase() == text.toLowerCase()).toList();
-                        
-                        if (matches.isEmpty) {
-                          setState(() {
-                            _isModelEnabled = true;
-                            _isYearEnabled = true;
-                            if (text.isEmpty) {
-                              _modelController.clear();
-                              _yearController.clear();
-                            }
-                          });
-                        }
-                      },
-                    );
-                  },
-                ),
-                
-                const SizedBox(height: 20),
-
-                // 👇 MODEL MOBIL 👇
-                _buildLabel('Model'),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _modelController,
-                  enabled: _isModelEnabled, // Mati jika dipilih dari autocomplete
-                  style: TextStyle(
-                    fontSize: 13, 
-                    fontFamily: 'Manrope', 
-                    color: _isModelEnabled ? AppColors.black : AppColors.secondary, // Abu-abu jika mati
-                  ),
-                  decoration: _buildInputDecoration('Model Mobil...'),
-                ),
-                
-                const SizedBox(height: 20),
-
-                // 👇 TAHUN MOBIL 👇
-                _buildLabel('Tahun'),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _yearController,
-                  enabled: _isYearEnabled, // Mati jika dipilih dari autocomplete
-                  keyboardType: TextInputType.number,
-                  style: TextStyle(
-                    fontSize: 13, 
-                    fontFamily: 'Manrope', 
-                    color: _isYearEnabled ? AppColors.black : AppColors.secondary, // Abu-abu jika mati
-                  ),
-                  decoration: _buildInputDecoration('Tahun Mobil...'),
-                ),
-
-                const SizedBox(height: 20),
-
-                // 👇 KAPAN TERAKHIR GANTI OLI 👇
-                _buildLabel('Kapan Terakhir Ganti Oli?'),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _dateController,
-                  readOnly: true, 
-                  onTap: () => _selectDate(context), 
-                  style: const TextStyle(fontSize: 13, fontFamily: 'Manrope', color: AppColors.black),
-                  decoration: _buildInputDecoration('Pilih Tanggal...').copyWith(
-                    suffixIcon: const Icon(Icons.calendar_today_outlined, size: 18, color: AppColors.secondary),
-                  ),
-                ),
-                
-                const SizedBox(height: 24),
-
-                Center(
-                  child: TextButton(
-                    onPressed: () {
-                      showDialog(
-                        context: context,
-                        builder: (context) => const DialogDaftarkanMobil(),
+            child: Form(
+              key: _formKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _buildLabel('Pilih Cepat Preset Mobil (Opsional)', requiredField: false),
+                  const SizedBox(height: 8),
+                  Autocomplete<Map<String, String>>(
+                    displayStringForOption: (option) => option['full']!,
+                    optionsBuilder: (textEditingValue) {
+                      if (textEditingValue.text.isEmpty) {
+                        return _presetCars;
+                      }
+                      return _presetCars.where((option) {
+                        return option['full']!
+                            .toLowerCase()
+                            .contains(textEditingValue.text.toLowerCase());
+                      });
+                    },
+                    onSelected: (selection) {
+                      setState(() {
+                        _brandController.text = selection['brand']!;
+                        _modelController.text = selection['model']!;
+                        _yearController.text = selection['year']!;
+                      });
+                    },
+                    fieldViewBuilder:
+                        (context, textController, focusNode, onSubmitted) {
+                      return TextField(
+                        controller: textController,
+                        focusNode: focusNode,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontFamily: 'Manrope',
+                          color: AppColors.black,
+                        ),
+                        decoration: _buildInputDecoration(
+                          'Ketik atau pilih preset (Cth: Honda Brio 2023)...',
+                        ),
                       );
                     },
-                    child: const Text(
-                      'Mengapa saya harus mendaftarkan mobil saya ?',
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFF9E9E9E),
-                        fontFamily: 'Manrope',
-                        decoration: TextDecoration.underline,
+                  ),
+                  const SizedBox(height: 18),
+                  _buildLabel('Plat Nomor'),
+                  const SizedBox(height: 8),
+                  TextFormField(
+                    controller: _plateController,
+                    textCapitalization: TextCapitalization.characters,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontFamily: 'Manrope',
+                      color: AppColors.black,
+                    ),
+                    decoration: _buildInputDecoration('Contoh: B 1234 OBD'),
+                    validator: (v) {
+                      final trimmed = v?.trim() ?? '';
+                      if (trimmed.isEmpty) return 'Plat nomor wajib diisi';
+                      if (trimmed.length > 30) return 'Maksimal 30 karakter';
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 18),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _buildLabel('Merek'),
+                            const SizedBox(height: 8),
+                            TextFormField(
+                              controller: _brandController,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontFamily: 'Manrope',
+                                color: AppColors.black,
+                              ),
+                              decoration: _buildInputDecoration('Toyota / Honda...'),
+                              validator: (v) => (v == null || v.trim().isEmpty)
+                                  ? 'Merek wajib diisi'
+                                  : null,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _buildLabel('Model'),
+                            const SizedBox(height: 8),
+                            TextFormField(
+                              controller: _modelController,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontFamily: 'Manrope',
+                                color: AppColors.black,
+                              ),
+                              decoration: _buildInputDecoration('Avanza / Brio...'),
+                              validator: (v) => (v == null || v.trim().isEmpty)
+                                  ? 'Model wajib diisi'
+                                  : null,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _buildLabel('Tahun'),
+                            const SizedBox(height: 8),
+                            TextFormField(
+                              controller: _yearController,
+                              keyboardType: TextInputType.number,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontFamily: 'Manrope',
+                                color: AppColors.black,
+                              ),
+                              decoration: _buildInputDecoration('2022'),
+                              validator: (v) {
+                                final parsed = int.tryParse(v?.trim() ?? '');
+                                if (parsed == null || parsed < 1980 || parsed > 2030) {
+                                  return 'Tahun 1980-2030';
+                                }
+                                return null;
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _buildLabel('Kapasitas (cc)', requiredField: false),
+                            const SizedBox(height: 8),
+                            TextFormField(
+                              controller: _ccController,
+                              keyboardType: TextInputType.number,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontFamily: 'Manrope',
+                                color: AppColors.black,
+                              ),
+                              decoration: _buildInputDecoration('1500'),
+                              validator: (v) {
+                                final raw = v?.trim() ?? '';
+                                if (raw.isEmpty) return null;
+                                final parsed = int.tryParse(raw);
+                                if (parsed == null || parsed < 100 || parsed > 15000) {
+                                  return '100-15000 cc';
+                                }
+                                return null;
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  _buildLabel('Odometer (km)', requiredField: false),
+                  const SizedBox(height: 8),
+                  TextFormField(
+                    controller: _odometerController,
+                    keyboardType: TextInputType.number,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontFamily: 'Manrope',
+                      color: AppColors.black,
+                    ),
+                    decoration: _buildInputDecoration('Contoh: 15000'),
+                    validator: (v) {
+                      final raw = v?.trim() ?? '';
+                      if (raw.isEmpty) return null;
+                      final parsed = double.tryParse(raw);
+                      if (parsed == null || parsed < 0) return 'Odometer >= 0';
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 18),
+                  _buildLabel('Nomor Rangka / VIN (Opsional)', requiredField: false),
+                  const SizedBox(height: 8),
+                  TextFormField(
+                    controller: _vinController,
+                    textCapitalization: TextCapitalization.characters,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontFamily: 'Manrope',
+                      color: AppColors.black,
+                    ),
+                    decoration: _buildInputDecoration('Contoh: MHKA4DA2J00000099'),
+                  ),
+                  const SizedBox(height: 18),
+                  _buildLabel('Terakhir Ganti Oli (Opsional)', requiredField: false),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _dateController,
+                    readOnly: true,
+                    onTap: () => _selectDate(context),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontFamily: 'Manrope',
+                      color: AppColors.black,
+                    ),
+                    decoration: _buildInputDecoration('Pilih Tanggal...').copyWith(
+                      suffixIcon: const Icon(
+                        Icons.calendar_today_outlined,
+                        size: 18,
+                        color: AppColors.secondary,
                       ),
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 20),
+                  Center(
+                    child: TextButton(
+                      onPressed: () {
+                        showDialog(
+                          context: context,
+                          builder: (context) => const DialogDaftarkanMobil(),
+                        );
+                      },
+                      child: const Text(
+                        'Mengapa saya harus mendaftarkan mobil saya ?',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w500,
+                          color: Color(0xFF9E9E9E),
+                          fontFamily: 'Manrope',
+                          decoration: TextDecoration.underline,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
-        // Tombol Simpan
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
           child: SizedBox(
             width: double.infinity,
             height: 50,
             child: ElevatedButton(
-              onPressed: () {
-                Navigator.pop(context);
-              },
+              onPressed: isSubmitting ? null : _submit,
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.primary,
                 foregroundColor: Colors.white,
@@ -277,14 +448,23 @@ class _ManualFormTabState extends State<_ManualFormTab> {
                   borderRadius: BorderRadius.circular(25),
                 ),
               ),
-              child: const Text(
-                'Simpan Data',
-                style: TextStyle(
-                  fontFamily: 'Manrope',
-                  fontSize: 15,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
+              child: isSubmitting
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                      ),
+                    )
+                  : const Text(
+                      'Simpan Data',
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
             ),
           ),
         ),
@@ -292,8 +472,7 @@ class _ManualFormTabState extends State<_ManualFormTab> {
     );
   }
 
-  // Helper Label
-  Widget _buildLabel(String text) {
+  Widget _buildLabel(String text, {bool requiredField = true}) {
     return RichText(
       text: TextSpan(
         text: text,
@@ -303,17 +482,17 @@ class _ManualFormTabState extends State<_ManualFormTab> {
           color: AppColors.black,
           fontFamily: 'Manrope',
         ),
-        children: const [
-          TextSpan(
-            text: '*',
-            style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
-          ),
+        children: [
+          if (requiredField)
+            const TextSpan(
+              text: ' *',
+              style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
+            ),
         ],
       ),
     );
   }
 
-  // Helper Input Decoration
   InputDecoration _buildInputDecoration(String hint) {
     return InputDecoration(
       hintText: hint,
@@ -333,9 +512,6 @@ class _ManualFormTabState extends State<_ManualFormTab> {
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// TAB 2: SCAN FOTO
-// ─────────────────────────────────────────────────────────────────────────────
 class _ScanFotoTab extends StatelessWidget {
   const _ScanFotoTab();
 
@@ -372,7 +548,7 @@ class _ScanFotoTab extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           const Text(
-            'Posisikan kamera Anda dengan jelas dengan menghadap mobil. Sistem kami akan otomatis mengisi data merk, model, dan tahun.',
+            'Posisikan kamera Anda dengan jelas menghadap mobil. Sementara ini silakan gunakan tab Isi Manual untuk mendaftarkan mobil.',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontFamily: 'Manrope',
@@ -387,7 +563,7 @@ class _ScanFotoTab extends StatelessWidget {
             height: 50,
             child: ElevatedButton(
               onPressed: () {
-                // Aksi Buka Kamera
+                DefaultTabController.of(context).animateTo(0);
               },
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.black,
@@ -398,7 +574,7 @@ class _ScanFotoTab extends StatelessWidget {
                 ),
               ),
               child: const Text(
-                'Ambil Foto Sekarang',
+                'Isi Manual Sekarang',
                 style: TextStyle(
                   fontFamily: 'Manrope',
                   fontSize: 15,

@@ -1,12 +1,17 @@
-import 'package:provider/provider.dart';
+import 'dart:async';
+
 import 'package:auto/core/providers/auth_provider.dart';
+import 'package:auto/core/providers/vehicles_provider.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:auto/core/theme/spacing.dart';
 import 'package:auto/features/shared/widgets/app_text_field.dart';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 class LoginForm extends StatefulWidget {
-  const LoginForm({super.key});
+  const LoginForm({super.key, this.isRootGate = false});
+
+  final bool isRootGate;
 
   @override
   State<LoginForm> createState() => _LoginFormState();
@@ -19,6 +24,7 @@ class _LoginFormState extends State<LoginForm> {
 
   bool _obscurePassword = true;
   bool _isLoading = false;
+  String? _errorBanner;
 
   String? _validateEmail(String? value) {
     final email = value?.trim() ?? '';
@@ -32,20 +38,32 @@ class _LoginFormState extends State<LoginForm> {
     if (_isLoading) return;
     if (!_formKey.currentState!.validate()) return;
 
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _errorBanner = null;
+    });
+
     try {
       await context.read<AuthProvider>().login(
-        _emailController.text.trim(),
-        _passwordController.text,
-      );
+            _emailController.text.trim(),
+            _passwordController.text,
+          );
       if (!mounted) return;
-      Navigator.pop(context);
+      unawaited(context.read<VehiclesProvider>().fetchVehicles());
+      if (!widget.isRootGate && Navigator.canPop(context)) {
+        Navigator.pop(context);
+      }
     } catch (e) {
       if (!mounted) return;
-      setState(() => _isLoading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Login gagal: $e')),
-      );
+      setState(() {
+        _isLoading = false;
+        _errorBanner = e.toString();
+      });
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('Login gagal: $e')),
+        );
     }
   }
 
@@ -54,7 +72,7 @@ class _LoginFormState extends State<LoginForm> {
       ..hideCurrentSnackBar()
       ..showSnackBar(
         const SnackBar(
-          content: Text('Fitur lupa password belum tersedia'),
+          content: Text('Hubungi Admin armada AUTO untuk reset password.'),
         ),
       );
   }
@@ -73,6 +91,40 @@ class _LoginFormState extends State<LoginForm> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_errorBanner != null) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: AppColors.anomali.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: AppColors.anomali.withValues(alpha: 0.5),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.error_outline,
+                    size: 18,
+                    color: AppColors.anomali,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _errorBanner!,
+                      style: const TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.white,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
           AppTextField(
             controller: _emailController,
             label: 'Email',
@@ -156,19 +208,21 @@ class _LoginFormState extends State<LoginForm> {
                   )
                 : const Text('Masuk'),
           ),
-          const SizedBox(height: 8),
-          TextButton(
-            onPressed: _isLoading ? null : () => Navigator.pop(context),
-            style: TextButton.styleFrom(
-              foregroundColor: AppColors.statusGrey,
-              textStyle: const TextStyle(
-                fontFamily: 'Manrope',
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
+          if (!widget.isRootGate && Navigator.canPop(context)) ...[
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: _isLoading ? null : () => Navigator.pop(context),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.statusGrey,
+                textStyle: const TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
+              child: const Text('Kembali'),
             ),
-            child: const Text('Kembali'),
-          ),
+          ],
         ],
       ),
     );

@@ -21,9 +21,11 @@ class ObdConnectionProvider extends ChangeNotifier {
   ObdConnectionProvider({
     ObdWifiService? obdWifiService,
     TelemetrySyncService? telemetrySyncService,
+    String? Function()? tokenProvider,
   }) : _obdWifiService = obdWifiService ?? ObdWifiService() {
     _syncService = telemetrySyncService ??
         TelemetrySyncService(
+          tokenProvider: tokenProvider,
           onStatusChanged: _handleSyncStatusChanged,
         );
 
@@ -39,7 +41,7 @@ class ObdConnectionProvider extends ChangeNotifier {
   StreamSubscription<List<ObdRawLogEntry>>? _rawLogsSub;
   StreamSubscription<Object>? _errorSub;
 
-  ObdConnectionSettings _settings = const ObdConnectionSettings();
+  ObdConnectionSettings _settings = ObdConnectionSettings.defaults();
   ObdConnectionState _state = ObdConnectionState.disconnected;
   ObdTelemetryData? _latestTelemetry;
   List<ObdRawLogEntry> _rawLogs = const [];
@@ -67,6 +69,23 @@ class ObdConnectionProvider extends ChangeNotifier {
     final coolant = _latestTelemetry?.coolantTempC;
     return coolant != null && coolant >= 105.0;
   }
+
+  void attachTokenProvider(String? Function() provider) {
+    _syncService.attachTokenProvider(provider);
+  }
+
+  Future<void> setActiveVehicleId(String vehicleId) async {
+    await ensureSettingsLoaded();
+    final trimmed = vehicleId.trim();
+    if (trimmed.isEmpty || _settings.vehicleId == trimmed) {
+      return;
+    }
+    await updateSettings(_settings.copyWith(vehicleId: trimmed));
+  }
+
+  Future<List<String>> scanDtcs() => _obdWifiService.scanDtcs();
+
+  Future<bool> clearDtcs() => _obdWifiService.clearDtcs();
 
   Future<void> ensureSettingsLoaded() async {
     if (_settingsLoaded) return;
