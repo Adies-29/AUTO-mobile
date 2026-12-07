@@ -161,6 +161,8 @@ class _RegisterFormState extends State<RegisterForm> {
             textInputAction: TextInputAction.done,
             onFieldSubmitted: (_) => _submit(),
             suffixIcon: IconButton(
+              tooltip:
+                  _obscurePassword ? 'Tampilkan password' : 'Sembunyikan password',
               onPressed: () {
                 setState(() => _obscurePassword = !_obscurePassword);
               },
