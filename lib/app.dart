@@ -1,4 +1,5 @@
 import 'package:auto/core/providers/auth_provider.dart';
+import 'package:auto/core/providers/obd_connection_provider.dart';
 import 'package:auto/features/home/screens/home_screen.dart';
 import 'package:auto/features/shared/widgets/loading_overlay.dart';
 import 'package:flutter/material.dart';
@@ -16,8 +17,13 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ChangeNotifierProvider(
-      create: (_) => AuthProvider(),
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => AuthProvider()),
+        ChangeNotifierProvider(
+          create: (_) => ObdConnectionProvider()..ensureSettingsLoaded(),
+        ),
+      ],
       child: MaterialApp(
         title: 'AUTO Mobile',
         debugShowCheckedModeBanner: false,

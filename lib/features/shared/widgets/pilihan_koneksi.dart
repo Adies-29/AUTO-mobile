@@ -1,9 +1,26 @@
+import 'package:auto/core/providers/obd_connection_provider.dart';
 import 'package:auto/core/theme/colors.dart';
+import 'package:auto/features/shared/widgets/obd_config_sheet.dart';
 import '../../home/widgets/dialog_cara_menghubungkan.dart';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'protokol.dart';
 // 👇 Sesuaikan path import ini dengan lokasi dialog_tambah_mobil kamu 👇
-import 'package:auto/features/settings/widgets/dialog_tambah_mobil.dart'; 
+import 'package:auto/features/settings/widgets/dialog_tambah_mobil.dart';
+
+class PilihanKoneksiResult {
+  const PilihanKoneksiResult({
+    required this.isWifi,
+    required this.ip,
+    required this.port,
+    required this.protocol,
+  });
+
+  final bool isWifi;
+  final String ip;
+  final int port;
+  final String protocol;
+}
 
 class PilihanKoneksiSheet extends StatefulWidget {
   const PilihanKoneksiSheet({super.key});
@@ -13,11 +30,20 @@ class PilihanKoneksiSheet extends StatefulWidget {
 }
 
 class _PilihanKoneksiSheetState extends State<PilihanKoneksiSheet> {
-  int _selectedIndex = -1; 
+  int _selectedIndex = 1;
   String? _selectedProtocol = 'Auto';
 
-  final TextEditingController _ipController = TextEditingController(text: '192.168.0.10');
-  final TextEditingController _portController = TextEditingController(text: '35000');
+  late final TextEditingController _ipController;
+  late final TextEditingController _portController;
+
+  @override
+  void initState() {
+    super.initState();
+    final settings = context.read<ObdConnectionProvider>().settings;
+    _ipController = TextEditingController(text: settings.obdIp);
+    _portController = TextEditingController(text: settings.obdPort.toString());
+    _selectedProtocol = settings.protocol;
+  }
 
   @override
   void dispose() {
@@ -303,22 +329,33 @@ class _PilihanKoneksiSheetState extends State<PilihanKoneksiSheet> {
                 keyboardType: TextInputType.number,
               ),
               const SizedBox(height: 12),
-              const Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  'Nilai default pengaturan (IP : Port)\n'
-                  '172.123.42.2 : 35000 (sebagian besar perangkat)\n'
-                  '464.758.12.9 : 35000 (sebagian kecil klien)\n'
-                  '127.947.6.52 : 40200 (POX PW-Wi-Fi)\n'
-                  '927.727.91.90 : 30000 (OBD Link)\n'
-                  '728.728.69.0 : 23 (OBD KEY)',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: Color(0xFF6B6B6B),
-                    height: 1.5,
-                    fontFamily: 'Manrope',
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Default ELM327 Wi-Fi: 192.168.0.10 : 35000\nGunakan pengaturan lanjut untuk URL Backend & Dual-Network.',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFF6B6B6B),
+                        height: 1.5,
+                        fontFamily: 'Manrope',
+                      ),
+                    ),
                   ),
-                ),
+                  TextButton(
+                    onPressed: () => ObdConfigSheet.show(context),
+                    child: const Text(
+                      'Backend & Log',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        fontFamily: 'Manrope',
+                        color: AppColors.blue,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
 
@@ -332,7 +369,28 @@ class _PilihanKoneksiSheetState extends State<PilihanKoneksiSheet> {
                 onPressed: _selectedIndex == -1
                     ? null
                     : () {
-                        Navigator.pop(context, true); 
+                        if (_selectedIndex == 0) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Saat ini koneksi Bluetooth belum aktif. Silakan gunakan mode Wi-Fi (ELM327 TCP).',
+                              ),
+                            ),
+                          );
+                          return;
+                        }
+
+                        final ip = _ipController.text.trim();
+                        final port = int.tryParse(_portController.text.trim()) ?? 35000;
+                        Navigator.pop(
+                          context,
+                          PilihanKoneksiResult(
+                            isWifi: true,
+                            ip: ip.isEmpty ? '192.168.0.10' : ip,
+                            port: port,
+                            protocol: _selectedProtocol ?? 'Auto',
+                          ),
+                        );
                       },
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.black,

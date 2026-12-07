@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:auto/core/providers/auth_provider.dart';
-import 'package:auto/core/theme/colors.dart';
+import 'package:auto/core/providers/obd_connection_provider.dart';
 import 'package:auto/features/home/screens/home_screen.dart';
 import 'package:auto/features/shared/widgets/bottom_nav_bar.dart';
 import 'package:auto/features/liveData/screens/live_data_screen.dart';
@@ -18,8 +18,13 @@ class MainApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ChangeNotifierProvider(
-      create: (context) => AuthProvider(),
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => AuthProvider()),
+        ChangeNotifierProvider(
+          create: (_) => ObdConnectionProvider()..ensureSettingsLoaded(),
+        ),
+      ],
       child: MaterialApp(
         title: 'AUTO Mobile',
         debugShowCheckedModeBanner: false,
@@ -91,7 +96,7 @@ class _MainScreenState extends State<MainScreen> {
               borderRadius: BorderRadius.circular(30), // Sudut membulat
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.06),
+                  color: Colors.black.withValues(alpha: 0.06),
                   blurRadius: 10,
                   offset: const Offset(0, 4),
                 ),
