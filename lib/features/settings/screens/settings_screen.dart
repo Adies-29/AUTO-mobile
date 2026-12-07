@@ -1,4 +1,7 @@
+import 'package:auto/core/providers/car_status_provider.dart';
+import 'package:auto/core/providers/obd_connection_provider.dart';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:auto/features/shared/widgets/my_app_bar.dart';
 import '../widgets/garasi.dart';
@@ -12,8 +15,11 @@ import 'package:auto/features/settings/widgets/reminder_settings_sheet.dart';
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
-  void _showPilihanKoneksi(BuildContext context) {
-    showModalBottomSheet(
+  Future<void> _showPilihanKoneksi(BuildContext context) async {
+    await context.read<ObdConnectionProvider>().ensureSettingsLoaded();
+    if (!context.mounted) return;
+
+    final result = await showModalBottomSheet<PilihanKoneksiResult>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent, // Agar ujung melengkungnya terlihat
@@ -22,6 +28,23 @@ class SettingsScreen extends StatelessWidget {
         return const PilihanKoneksiSheet();
       },
     );
+
+    if (result != null && result.isWifi && context.mounted) {
+      final obd = context.read<ObdConnectionProvider>();
+      final carStatus = context.read<CarStatusProvider>();
+      await obd.connect(
+        obdIp: result.ip,
+        obdPort: result.port,
+        protocol: result.protocol,
+      );
+      if (context.mounted) {
+        carStatus.updateCarStatus(
+          hasError: obd.hasCoolantWarning,
+          dtcList: const [],
+          isConnected: obd.isConnected,
+        );
+      }
+    }
   }
 
   Future<void> _openWhatsApp() async {

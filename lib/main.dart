@@ -1,15 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:auto/core/providers/auth_provider.dart';
-import 'package:auto/core/theme/colors.dart';
+import 'package:auto/core/providers/car_status_provider.dart';
+import 'package:auto/core/providers/obd_connection_provider.dart';
+import 'package:auto/core/providers/reminder_provider.dart';
 import 'package:auto/features/home/screens/home_screen.dart';
 import 'package:auto/features/shared/widgets/bottom_nav_bar.dart';
 import 'package:auto/features/liveData/screens/live_data_screen.dart';
 import 'package:auto/features/diagnostic/screens/diagnostic_screen.dart';
 import 'package:auto/features/settings/screens/settings_screen.dart';
 import 'package:auto/features/shared/widgets/app_splash_loading.dart';
-import 'package:auto/core/providers/car_status_provider.dart';
-import 'package:auto/core/providers/reminder_provider.dart';
 
 void main() {
   runApp(const MainApp());
@@ -23,6 +23,9 @@ class MainApp extends StatelessWidget {
     return MultiProvider(
       providers: [
         ChangeNotifierProvider(create: (_) => AuthProvider()),
+        ChangeNotifierProvider(
+          create: (_) => ObdConnectionProvider()..ensureSettingsLoaded(),
+        ),
         ChangeNotifierProvider(create: (_) => CarStatusProvider()),
         ChangeNotifierProvider(create: (_) => ReminderProvider()),
       ],
@@ -44,14 +47,12 @@ class MainApp extends StatelessWidget {
 class MainScreen extends StatefulWidget {
   const MainScreen({super.key});
 
-  // 👇 TAMBAHKAN GLOBAL KEY INI AGAR BISA DIAKSES DARI FILE LAIN 👇
   static final GlobalKey<MainScreenState> mainKey = GlobalKey<MainScreenState>();
 
   @override
-  State<MainScreen> createState() => MainScreenState(); // 👈 Hapus garis bawah
+  State<MainScreen> createState() => MainScreenState();
 }
 
-// 👇 UBAH NAMA CLASS MENJADI PUBLIC (TANPA GARIS BAWAH) 👇
 class MainScreenState extends State<MainScreen> {
   int currentIndex = 0;
   bool _isAppLoading = true;
@@ -99,7 +100,7 @@ class MainScreenState extends State<MainScreen> {
               borderRadius: BorderRadius.circular(30),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.06),
+                  color: Colors.black.withValues(alpha: 0.06),
                   blurRadius: 10,
                   offset: const Offset(0, 4),
                 ),

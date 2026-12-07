@@ -1,16 +1,18 @@
 import 'dart:ui';
-import 'dart:math';
-import 'package:flutter/material.dart';
-import 'package:provider/provider.dart'; 
-import 'package:auto/features/shared/widgets/dialog_baca_lebih_lanjut.dart';
-import 'package:auto/features/home/widgets/home_app_bar.dart';
-import 'package:auto/features/shared/widgets/pilihan_koneksi.dart';
-import 'package:auto/core/theme/spacing.dart';
+
+import 'package:auto/core/providers/car_status_provider.dart';
+import 'package:auto/core/providers/obd_connection_provider.dart';
 import 'package:auto/core/theme/colors.dart';
-import 'package:auto/features/shared/widgets/loading_dialog.dart';
-import 'package:auto/core/providers/car_status_provider.dart'; 
+import 'package:auto/core/theme/spacing.dart';
+import 'package:auto/features/home/widgets/home_app_bar.dart';
+import 'package:auto/features/shared/widgets/dialog_baca_lebih_lanjut.dart';
+import 'package:auto/features/shared/widgets/loading_overlay.dart';
+import 'package:auto/features/shared/widgets/obd_config_sheet.dart';
+import 'package:auto/features/shared/widgets/pilihan_koneksi.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
 import 'home_connected.dart';
-import 'home_error.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, this.onReadMoreTap});
@@ -22,10 +24,33 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  bool _isConnected = false;
+  Future<void> _connectWithConfig({
+    String? obdIp,
+    int? obdPort,
+    String? protocol,
+  }) async {
+    final obd = context.read<ObdConnectionProvider>();
+    final carStatus = context.read<CarStatusProvider>();
 
-  void _showConnectionModal() async {
-    final result = await showModalBottomSheet<bool>(
+    await obd.connect(
+      obdIp: obdIp,
+      obdPort: obdPort,
+      protocol: protocol,
+    );
+
+    if (!mounted) return;
+    carStatus.updateCarStatus(
+      hasError: obd.hasCoolantWarning,
+      dtcList: const [],
+      isConnected: obd.isConnected,
+    );
+  }
+
+  Future<void> _showConnectionModal() async {
+    await context.read<ObdConnectionProvider>().ensureSettingsLoaded();
+    if (!mounted) return;
+
+    final result = await showModalBottomSheet<PilihanKoneksiResult>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -51,71 +76,250 @@ class _HomeScreenState extends State<HomeScreen> {
       },
     );
 
-    if (result == true) {
-      showLoadingDialog(context); 
-      await Future.delayed(const Duration(seconds: 2));
-
-      final random = Random();
-      final isRandomError = random.nextBool(); 
-
-      if (mounted) {
-        Navigator.pop(context); // Tutup Loading Dialog
-        
-        // 👇 SIMPAN HASIL RANDOM KE PROVIDER AGAR SINKRON 👇
-        Provider.of<CarStatusProvider>(context, listen: false).updateCarStatus(
-          hasError: isRandomError,
-          dtcList: [], // Di home belum ada data DTC, kita biarkan kosong dulu
-        );
-
-        setState(() {
-          _isConnected = true;
-        });
-      }
+    if (result != null && result.isWifi && mounted) {
+      await _connectWithConfig(
+        obdIp: result.ip,
+        obdPort: result.port,
+        protocol: result.protocol,
+      );
     }
+  }
+
+  void _openReadMore() {
+    if (widget.onReadMoreTap != null) {
+      widget.onReadMoreTap!();
+      return;
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const DialogBacaLebihLanjut(),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    // 👇 DENGARKAN PERUBAHAN DARI PROVIDER 👇
-    final carStatus = Provider.of<CarStatusProvider>(context);
+    final obd = context.watch<ObdConnectionProvider>();
 
-    // Tampilan Awal (Disconnected)
-    if (!_isConnected) {
-      return Scaffold(
-        backgroundColor: AppColors.background,
-        body: SafeArea(
+    Widget content;
+    switch (obd.state) {
+      case ObdConnectionState.connected:
+        content = Scaffold(
+          backgroundColor: AppColors.background,
+          body: const SafeArea(
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: AppSpacing.screenPadding),
+              child: HomeConnectedScreen(),
+            ),
+          ),
+        );
+      case ObdConnectionState.error:
+        content = Scaffold(
+          backgroundColor: AppColors.background,
+          body: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.screenPadding),
+              child: _ConnectionErrorBody(
+                errorMessage: obd.errorMessage ?? 'Gagal terhubung ke adapter OBD-II.',
+                onRetry: () => _connectWithConfig(),
+                onOpenConfig: () => ObdConfigSheet.show(context),
+                onOpenRawLog: () => ObdConfigSheet.showRawLogModal(context),
+                onChooseConnection: _showConnectionModal,
+              ),
+            ),
+          ),
+        );
+      case ObdConnectionState.disconnected:
+      case ObdConnectionState.connecting:
+        content = Scaffold(
+          backgroundColor: AppColors.background,
+          body: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.screenPadding),
+              child: Column(
+                children: [
+                  const SizedBox(height: 16),
+                  const DashboardTopBar(),
+                  Expanded(
+                    child: _DashboardCenter(onConnectTap: _showConnectionModal),
+                  ),
+                  ReadMoreButton(onPressed: _openReadMore),
+                  const SizedBox(height: 16),
+                ],
+              ),
+            ),
+          ),
+        );
+    }
+
+    return LoadingOverlay(
+      isLoading: obd.isConnecting,
+      child: content,
+    );
+  }
+}
+
+class _ConnectionErrorBody extends StatelessWidget {
+  const _ConnectionErrorBody({
+    required this.errorMessage,
+    required this.onRetry,
+    required this.onOpenConfig,
+    required this.onOpenRawLog,
+    required this.onChooseConnection,
+  });
+
+  final String errorMessage;
+  final VoidCallback onRetry;
+  final VoidCallback onOpenConfig;
+  final VoidCallback onOpenRawLog;
+  final VoidCallback onChooseConnection;
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = context.watch<ObdConnectionProvider>().settings;
+
+    return Column(
+      children: [
+        const SizedBox(height: 16),
+        const DashboardTopBar(),
+        const SizedBox(height: 16),
+        const Align(
+          alignment: Alignment.centerLeft,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.screenPadding),
-            child: Column(
-              children: [
-                const SizedBox(height: 16),
-                const DashboardTopBar(),
-                Expanded(
-                  child: _DashboardCenter(onConnectTap: _showConnectionModal),
-                ),
-                ReadMoreButton(onPressed: widget.onReadMoreTap),
-                const SizedBox(height: 16),
-              ],
+            padding: EdgeInsets.only(left: 4),
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: '• ',
+                    style: TextStyle(color: AppColors.anomali),
+                  ),
+                  TextSpan(text: 'Connection Failed'),
+                ],
+              ),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: AppColors.black,
+              ),
             ),
           ),
         ),
-      );
-    }
-
-    // Tampilan Connected (Error atau Normal)
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.screenPadding),
-          child: carStatus.hasError 
-              ? const HomeErrorScreen() // Jika Provider bilang error
-              : const HomeConnectedScreen(), // Jika Provider bilang normal
+        const Spacer(),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: AppColors.white,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: AppColors.anomali.withValues(alpha: 0.3)),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x1A000000),
+                blurRadius: 8,
+                offset: Offset(0, 3),
+              ),
+            ],
+          ),
+          child: Column(
+            children: [
+              const Icon(Icons.wifi_off_rounded, size: 48, color: AppColors.anomali),
+              const SizedBox(height: 12),
+              const Text(
+                'Koneksi OBD-II Gagal',
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.black,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                errorMessage,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 13,
+                  color: AppColors.subtitleGrey,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Target: ${settings.obdIp}:${settings.obdPort} • Dual-Network: ${settings.bindWifiSocket ? 'ON' : 'OFF'}',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.secondary,
+                ),
+              ),
+            ],
+          ),
         ),
-      ),
+        const SizedBox(height: 20),
+        SizedBox(
+          width: double.infinity,
+          height: AppSpacing.buttonHeight,
+          child: ElevatedButton(
+            onPressed: onRetry,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.blue,
+              foregroundColor: AppColors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(50)),
+              textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+            ),
+            child: const Text('Coba Hubungkan Ulang'),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: onOpenConfig,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.black,
+                  side: BorderSide(color: Colors.grey[300]!),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                ),
+                child: const Text('Konfigurasi'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton(
+                onPressed: onOpenRawLog,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.black,
+                  side: BorderSide(color: Colors.grey[300]!),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                ),
+                child: const Text('Raw Log'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton(
+                onPressed: onChooseConnection,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.black,
+                  side: BorderSide(color: Colors.grey[300]!),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                ),
+                child: const Text('Ganti IP'),
+              ),
+            ),
+          ],
+        ),
+        const Spacer(flex: 2),
+      ],
     );
   }
-} 
+}
 
 class _DashboardCenter extends StatelessWidget {
   const _DashboardCenter({this.onConnectTap});
@@ -250,14 +454,7 @@ class ReadMoreButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return TextButton(
-      onPressed: () {
-        showModalBottomSheet(
-          context: context,
-          isScrollControlled: true,
-          backgroundColor: Colors.transparent,
-          builder: (context) => const DialogBacaLebihLanjut(),
-        );
-      },
+      onPressed: onPressed,
       style: TextButton.styleFrom(foregroundColor: AppColors.black),
       child: const Text(
         'BACA LEBIH LANJUT →',

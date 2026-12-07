@@ -1,27 +1,70 @@
+import 'package:auto/core/providers/car_status_provider.dart';
+import 'package:auto/core/providers/obd_connection_provider.dart';
+import 'package:auto/core/theme/colors.dart';
 import 'package:auto/features/home/utils/telemetry_data.dart';
 import 'package:auto/features/home/widgets/home_app_bar.dart';
-import 'package:flutter/material.dart';
-import 'package:auto/core/theme/colors.dart';
-import 'package:auto/features/settings/widgets/detail_mobil.dart'; 
+import 'package:auto/features/settings/widgets/detail_mobil.dart';
+import 'package:auto/features/shared/widgets/obd_config_sheet.dart';
+import 'package:auto/features/shared/widgets/obd_sync_status_badge.dart';
 import 'package:auto/features/shared/widgets/service_reminder.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 class HomeConnectedScreen extends StatelessWidget {
   final String carName;
   final bool isConnected;
   final VoidCallback? onProfileTap;
   final VoidCallback? onCarDetailTap;
+  final VoidCallback? onDisconnectTap;
 
   const HomeConnectedScreen({
     super.key,
-    this.carName = 'Avanza 2016',
+    this.carName = 'Toyota Avanza',
     this.isConnected = true,
     this.onProfileTap,
-    this.onCarDetailTap, 
+    this.onCarDetailTap,
+    this.onDisconnectTap,
   });
-  
+
+  Future<void> _handleDisconnect(BuildContext context) async {
+    final obd = context.read<ObdConnectionProvider>();
+    final carStatus = context.read<CarStatusProvider>();
+    await obd.disconnect();
+    carStatus.updateCarStatus(
+      hasError: false,
+      dtcList: const [],
+      isConnected: false,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    final obd = context.watch<ObdConnectionProvider>();
+    final telemetry = obd.latestTelemetry;
+    final hasWarning = obd.hasCoolantWarning;
+
+    final speedStr = telemetry?.vehicleSpeedKmh != null
+        ? telemetry!.vehicleSpeedKmh!.toStringAsFixed(0)
+        : '--';
+    final rpmStr = telemetry?.engineRpm != null
+        ? telemetry!.engineRpm!.toStringAsFixed(0)
+        : '--';
+    final coolantStr = telemetry?.coolantTempC != null
+        ? telemetry!.coolantTempC!.toStringAsFixed(0)
+        : '--';
+    final voltageStr = telemetry?.controlModuleVoltageV != null
+        ? '${telemetry!.controlModuleVoltageV!.toStringAsFixed(1)} v'
+        : '--';
+    final loadStr = telemetry?.engineLoadPct != null
+        ? telemetry!.engineLoadPct!.toStringAsFixed(0)
+        : '--';
+    final throttleStr = telemetry?.throttlePositionPct != null
+        ? telemetry!.throttlePositionPct!.toStringAsFixed(0)
+        : '--';
+    final mafStr = telemetry?.massAirFlowGps != null
+        ? telemetry!.massAirFlowGps!.toStringAsFixed(1)
+        : '--';
+
     return SingleChildScrollView(
       padding: const EdgeInsets.only(top: 16, bottom: 24),
       child: Column(
@@ -29,35 +72,104 @@ class HomeConnectedScreen extends StatelessWidget {
         children: [
           DashboardTopBar(onProfileTap: onProfileTap),
           const SizedBox(height: 16),
-          
-  
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               _ConnectionStatusLabel(connected: isConnected),
-              const ServiceReminderBell(),
+              const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ObdSyncStatusBadge(),
+                  SizedBox(width: 8),
+                  ServiceReminderBell(),
+                ],
+              ),
             ],
           ),
-          
           const SizedBox(height: 10),
           const _CarShowcase(),
           const SizedBox(height: 10),
           CarInfoCard(
             carName: carName,
+            hasWarning: hasWarning,
             onDetailTap: onCarDetailTap,
           ),
-          
           const SizedBox(height: 16),
-          _TelemetryRowOne(left: HomeTelemetryData.speedRpm, right: HomeTelemetryData.tempVolt),
+          _TelemetryRowOne(
+            left: [
+              TelemetryItem(value: speedStr, label: 'SPEED KM/J'),
+              TelemetryItem(value: rpmStr, label: 'RPM'),
+            ],
+            right: [
+              TelemetryItem(value: coolantStr, label: 'SUHU', isTemperature: true),
+              TelemetryItem(value: voltageStr, label: 'VOLTASE'),
+            ],
+          ),
           const SizedBox(height: 11),
-          _TelemetryWideCard(items: HomeTelemetryData.trip),
+          _TelemetryWideCard(
+            items: [
+              TelemetryItem(value: loadStr, unit: '%', label: 'ENGINE LOAD'),
+              TelemetryItem(value: throttleStr, unit: '%', label: 'THROTTLE'),
+              TelemetryItem(value: mafStr, unit: 'g/s', label: 'MAF'),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 46,
+                  child: OutlinedButton.icon(
+                    onPressed: () => ObdConfigSheet.showRawLogModal(context),
+                    icon: const Icon(Icons.terminal, size: 18),
+                    label: const Text('Raw Log'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.black,
+                      side: BorderSide(color: Colors.grey[300]!),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      textStyle: const TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: SizedBox(
+                  height: 46,
+                  child: ElevatedButton.icon(
+                    onPressed: onDisconnectTap ?? () => _handleDisconnect(context),
+                    icon: const Icon(Icons.link_off, size: 18),
+                    label: const Text('Putuskan Koneksi'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.anomali,
+                      foregroundColor: AppColors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      textStyle: const TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
   }
 }
-
-// ... (Sisa kode _ConnectionStatusLabel, _CarShowcase, dll tetap sama seperti milikmu)
 
 class _ConnectionStatusLabel extends StatelessWidget {
   const _ConnectionStatusLabel({required this.connected});
@@ -91,20 +203,21 @@ class _CarShowcase extends StatelessWidget {
   const _CarShowcase();
 
   @override
-  Widget build(BuildContext context) {  
+  Widget build(BuildContext context) {
     return SizedBox(
-      height: 200, 
+      height: 185,
       width: double.infinity,
       child: Stack(
         alignment: Alignment.center,
         children: [
           Positioned(
-            bottom: 20,
+            bottom: 16,
             child: Image.asset(
               'assets/images/avanza.png',
               height: 160,
               fit: BoxFit.contain,
-              errorBuilder: (context, error, stackTrace) => const Icon(Icons.directions_car, size: 100, color: Colors.grey),
+              errorBuilder: (context, error, stackTrace) =>
+                  const Icon(Icons.directions_car, size: 100, color: Colors.grey),
             ),
           ),
         ],
@@ -114,8 +227,15 @@ class _CarShowcase extends StatelessWidget {
 }
 
 class CarInfoCard extends StatelessWidget {
-  const CarInfoCard({required this.carName, this.onDetailTap, super.key});
+  const CarInfoCard({
+    required this.carName,
+    this.hasWarning = false,
+    this.onDetailTap,
+    super.key,
+  });
+
   final String carName;
+  final bool hasWarning;
   final VoidCallback? onDetailTap;
 
   @override
@@ -146,7 +266,7 @@ class CarInfoCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 2),
-                const _StatusRow(),
+                _StatusRow(hasWarning: hasWarning),
               ],
             ),
           ),
@@ -154,14 +274,15 @@ class CarInfoCard extends StatelessWidget {
             right: 28,
             top: 44,
             child: GestureDetector(
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => const DetailMobilScreen(),
-                  ),
-                );
-              },
+              onTap: onDetailTap ??
+                  () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const DetailMobilScreen(),
+                      ),
+                    );
+                  },
               behavior: HitTestBehavior.opaque,
               child: const Text(
                 'Lihat detail mobil →',
@@ -180,28 +301,35 @@ class CarInfoCard extends StatelessWidget {
 }
 
 class _StatusRow extends StatelessWidget {
-  const _StatusRow();
+  const _StatusRow({required this.hasWarning});
+  final bool hasWarning;
 
   @override
   Widget build(BuildContext context) {
-    return const Row(
+    return Row(
       children: [
-        Icon(Icons.check_circle, size: 25, color: AppColors.success),
-        SizedBox(width: 5),
+        Icon(
+          hasWarning ? Icons.warning_amber_rounded : Icons.check_circle,
+          size: 25,
+          color: hasWarning ? AppColors.anomali : AppColors.success,
+        ),
+        const SizedBox(width: 5),
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Status normal',
+              hasWarning ? 'Suhu Mesin Tinggi' : 'Status normal',
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.bold,
-                color: AppColors.black,
+                color: hasWarning ? AppColors.anomali : AppColors.black,
               ),
             ),
             Text(
-              'Tidak ada masalah terdeteksi',
-              style: TextStyle(
+              hasWarning
+                  ? 'Periksa sistem pendingin segera'
+                  : 'Telemetri OBD-II aktif membaca sensor',
+              style: const TextStyle(
                 fontSize: 8,
                 fontWeight: FontWeight.bold,
                 color: Color(0x80000000),
@@ -251,7 +379,6 @@ class _TelemetryGroupCard extends StatelessWidget {
         children: [
           for (var i = 0; i < items.length; i++) ...[
             if (i > 0) const SizedBox(width: 6),
-            // 👇 UBAH boxHeight DARI 56 MENJADI 72 👇
             Expanded(child: _TelemetryTile(item: items[i], boxHeight: 72)),
           ],
         ],
@@ -281,7 +408,6 @@ class _TelemetryWideCard extends StatelessWidget {
         children: [
           for (var i = 0; i < items.length; i++) ...[
             if (i > 0) const SizedBox(width: 6),
-            // 👇 UBAH boxHeight DARI 31 MENJADI 52 👇
             Expanded(child: _TelemetryTile(item: items[i], boxHeight: 52)),
           ],
         ],
@@ -312,8 +438,7 @@ class _TelemetryTile extends StatelessWidget {
           ),
           child: FittedBox(fit: BoxFit.scaleDown, child: _TelemetryValue(item)),
         ),
-        // 👇 Jarak antara kotak dan teks label diperlebar dikit 👇
-        const SizedBox(height: 6), 
+        const SizedBox(height: 6),
         Text(
           item.label,
           textAlign: TextAlign.center,
@@ -348,11 +473,15 @@ class _TelemetryValue extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final parsedTemp = item.isTemperature ? double.tryParse(item.value) : null;
+    final isHot = parsedTemp != null && parsedTemp >= 105;
+    final color = isHot ? AppColors.anomali : AppColors.black;
+
     if (item.isTemperature) {
       return Text.rich(
         TextSpan(
           children: [
-            TextSpan(text: item.value, style: _big),
+            TextSpan(text: item.value, style: _big.copyWith(color: color)),
             WidgetSpan(
               alignment: PlaceholderAlignment.top,
               child: Padding(
@@ -362,14 +491,14 @@ class _TelemetryValue extends StatelessWidget {
                   height: 4,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    border: Border.all(color: AppColors.black, width: 0.8),
+                    border: Border.all(color: color, width: 0.8),
                   ),
                 ),
               ),
             ),
             TextSpan(
               text: ' C',
-              style: _big.copyWith(fontWeight: FontWeight.w200),
+              style: _big.copyWith(fontWeight: FontWeight.w200, color: color),
             ),
           ],
         ),

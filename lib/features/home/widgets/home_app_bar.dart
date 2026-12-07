@@ -1,4 +1,5 @@
 import 'package:auto/core/providers/auth_provider.dart';
+import 'package:auto/features/shared/widgets/obd_config_sheet.dart';
 import 'package:provider/provider.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:auto/core/theme/spacing.dart';
@@ -40,13 +41,27 @@ class DashboardTopBar extends StatelessWidget {
               color: AppColors.black,
             ),
           ),
-          GestureDetector(
-            onTap: () => _showAuthMenu(context, isLoggedIn),
-            child: const Icon(
-              Icons.account_circle,
-              size: 33,
-              color: AppColors.black,
-            ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: 'Konfigurasi OBD & Backend',
+                icon: const Icon(
+                  Icons.tune_rounded,
+                  size: 24,
+                  color: AppColors.black,
+                ),
+                onPressed: () => ObdConfigSheet.show(context),
+              ),
+              GestureDetector(
+                onTap: () => _showAuthMenu(context, isLoggedIn),
+                child: const Icon(
+                  Icons.account_circle,
+                  size: 33,
+                  color: AppColors.black,
+                ),
+              ),
+            ],
           ),
         ],
       ),
