@@ -1,3 +1,4 @@
+
 import 'package:provider/provider.dart';
 import 'package:auto/core/providers/auth_provider.dart';
 import 'package:auto/core/theme/colors.dart';
@@ -24,18 +25,21 @@ class _RegisterFormState extends State<RegisterForm> {
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
+
     try {
       await context.read<AuthProvider>().register(
         _nameController.text,
         _emailController.text,
         _passwordController.text,
       );
+
       if (!mounted) return;
       Navigator.pop(context);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Register gagal: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Register gagal: $e')),
+      );
     }
   }
 
@@ -58,6 +62,8 @@ class _RegisterFormState extends State<RegisterForm> {
           AppTextField(
             controller: _nameController,
             label: 'Nama',
+            showLabel: false,
+            hintText: 'Masukkan nama',
             prefixIcon: Icons.person_outline_rounded,
             validator: (v) =>
                 v == null || v.isEmpty ? 'Nama wajib diisi' : null,
@@ -66,6 +72,8 @@ class _RegisterFormState extends State<RegisterForm> {
           AppTextField(
             controller: _emailController,
             label: 'Email',
+            showLabel: false,
+            hintText: 'Masukkan email',
             prefixIcon: Icons.mail_outline_rounded,
             keyboardType: TextInputType.emailAddress,
             validator: (v) =>
@@ -75,6 +83,8 @@ class _RegisterFormState extends State<RegisterForm> {
           AppTextField(
             controller: _passwordController,
             label: 'Password',
+            showLabel: false,
+            hintText: 'Masukkan password',
             prefixIcon: Icons.lock_outline_rounded,
             obscureText: _obscurePassword,
             suffixIcon: IconButton(
@@ -82,7 +92,9 @@ class _RegisterFormState extends State<RegisterForm> {
                   ? 'Tampilkan password'
                   : 'Sembunyikan password',
               onPressed: () {
-                setState(() => _obscurePassword = !_obscurePassword);
+                setState(() {
+                  _obscurePassword = !_obscurePassword;
+                });
               },
               icon: Icon(
                 _obscurePassword
@@ -99,6 +111,7 @@ class _RegisterFormState extends State<RegisterForm> {
           AppTextField(
             controller: _confirmPasswordController,
             label: 'Konfirmasi Password',
+            showLabel: false,
             hintText: 'Masukkan kembali password',
             prefixIcon: Icons.lock_outline_rounded,
             obscureText: _obscureConfirmPassword,
@@ -109,9 +122,10 @@ class _RegisterFormState extends State<RegisterForm> {
                   ? 'Tampilkan password'
                   : 'Sembunyikan password',
               onPressed: () {
-                setState(
-                  () => _obscureConfirmPassword = !_obscureConfirmPassword,
-                );
+                setState(() {
+                  _obscureConfirmPassword =
+                      !_obscureConfirmPassword;
+                });
               },
               icon: Icon(
                 _obscureConfirmPassword
@@ -137,7 +151,9 @@ class _RegisterFormState extends State<RegisterForm> {
             style: FilledButton.styleFrom(
               backgroundColor: AppColors.blue,
               foregroundColor: AppColors.white,
-              minimumSize: const Size.fromHeight(AppSpacing.buttonHeight),
+              minimumSize: const Size.fromHeight(
+                AppSpacing.buttonHeight,
+              ),
               shape: const StadiumBorder(),
               textStyle: const TextStyle(
                 fontFamily: 'Manrope',
