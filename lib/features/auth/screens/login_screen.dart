@@ -8,6 +8,14 @@ import 'package:auto/features/shared/widgets/obd_config_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+Future<bool> openLoginScreen(BuildContext context) async {
+  final result = await Navigator.push<bool>(
+    context,
+    MaterialPageRoute(builder: (_) => const LoginScreen()),
+  );
+  return result == true;
+}
+
 class LoginScreen extends StatelessWidget {
   const LoginScreen({super.key, this.isRootGate = false});
 
@@ -22,8 +30,9 @@ class LoginScreen extends StatelessWidget {
         body: SafeArea(
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final minHeight =
-                  constraints.maxHeight > 64 ? constraints.maxHeight - 64 : 0.0;
+              final minHeight = constraints.maxHeight > 64
+                  ? constraints.maxHeight - 64
+                  : 0.0;
 
               return SingleChildScrollView(
                 keyboardDismissBehavior:
@@ -92,7 +101,9 @@ class LoginScreen extends StatelessWidget {
                             },
                             style: TextButton.styleFrom(
                               foregroundColor: AppColors.blue,
-                              padding: const EdgeInsets.symmetric(horizontal: 4),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                              ),
                             ),
                             child: const Text(
                               'Daftar Sekarang',

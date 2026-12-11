@@ -1,10 +1,16 @@
+import 'package:auto/core/providers/auth_provider.dart';
 import 'package:auto/core/providers/obd_connection_provider.dart';
 import 'package:auto/core/theme/colors.dart';
+import 'package:auto/features/auth/screens/login_screen.dart';
 import 'package:auto/features/shared/widgets/obd_config_sheet.dart';
+
 import '../../home/widgets/dialog_cara_menghubungkan.dart';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+
 import 'protokol.dart';
+
 import 'package:auto/features/settings/widgets/dialog_tambah_mobil.dart';
 
 class PilihanKoneksiResult {
@@ -56,9 +62,7 @@ class _PilihanKoneksiSheetState extends State<PilihanKoneksiSheet> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => ProtokolSheet(
-        currentProtocol: _selectedProtocol,
-      ),
+      builder: (context) => ProtokolSheet(currentProtocol: _selectedProtocol),
     );
 
     if (result != null) {
@@ -70,6 +74,8 @@ class _PilihanKoneksiSheetState extends State<PilihanKoneksiSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final isLoggedIn = context.watch<AuthProvider>().isLoggedIn;
+
     return Container(
       padding: const EdgeInsets.only(top: 12, left: 24, right: 24, bottom: 24),
       decoration: const BoxDecoration(
@@ -111,7 +117,7 @@ class _PilihanKoneksiSheetState extends State<PilihanKoneksiSheet> {
                   icon: const Icon(Icons.info_outline, color: AppColors.black),
                   onPressed: () {
                     showDialog(
-                      context: context, 
+                      context: context,
                       builder: (context) => DialogCaraMenghubungkan(),
                     );
                   },
@@ -138,7 +144,9 @@ class _PilihanKoneksiSheetState extends State<PilihanKoneksiSheet> {
                       width: 4,
                       height: 4,
                       decoration: BoxDecoration(
-                        color: _selectedIndex == 1 ? Colors.black : Colors.grey[400],
+                        color: _selectedIndex == 1
+                            ? Colors.black
+                            : Colors.grey[400],
                         shape: BoxShape.circle,
                       ),
                     ),
@@ -212,7 +220,7 @@ class _PilihanKoneksiSheetState extends State<PilihanKoneksiSheet> {
               ),
             ),
             const SizedBox(height: 8),
-            
+
             // Toggle / Segmented Control
             Container(
               height: 48,
@@ -367,7 +375,12 @@ class _PilihanKoneksiSheetState extends State<PilihanKoneksiSheet> {
               child: ElevatedButton(
                 onPressed: _selectedIndex == -1
                     ? null
-                    : () {
+                    : () async {
+                        if (!isLoggedIn) {
+                          await openLoginScreen(context);
+                          return;
+                        }
+
                         if (_selectedIndex == 0) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
@@ -380,7 +393,8 @@ class _PilihanKoneksiSheetState extends State<PilihanKoneksiSheet> {
                         }
 
                         final ip = _ipController.text.trim();
-                        final port = int.tryParse(_portController.text.trim()) ?? 35000;
+                        final port =
+                            int.tryParse(_portController.text.trim()) ?? 35000;
                         Navigator.pop(
                           context,
                           PilihanKoneksiResult(
@@ -399,8 +413,11 @@ class _PilihanKoneksiSheetState extends State<PilihanKoneksiSheet> {
                   ),
                   elevation: 0,
                 ),
-                child: const Text(
-                  'Hubungkan',
+                child: Text(
+                  isLoggedIn
+                      ? 'Hubungkan'
+                      : 'Login terlebih dahulu sebelum menghubungkan',
+                  textAlign: TextAlign.center,
                   style: TextStyle(
                     color: Colors.white,
                     fontSize: 14,
@@ -425,12 +442,19 @@ class _PilihanKoneksiSheetState extends State<PilihanKoneksiSheet> {
     return TextField(
       controller: controller,
       keyboardType: keyboardType,
-      style: const TextStyle(fontSize: 14, fontFamily: 'Manrope', fontWeight: FontWeight.w600),
+      style: const TextStyle(
+        fontSize: 14,
+        fontFamily: 'Manrope',
+        fontWeight: FontWeight.w600,
+      ),
       decoration: InputDecoration(
         labelText: label,
         labelStyle: const TextStyle(fontSize: 12, color: Colors.grey),
         floatingLabelBehavior: FloatingLabelBehavior.always,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 16,
+        ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide(color: Colors.grey[300]!),

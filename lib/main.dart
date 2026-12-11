@@ -4,7 +4,6 @@ import 'package:auto/core/providers/app_providers.dart';
 import 'package:auto/core/providers/auth_provider.dart';
 import 'package:auto/core/providers/obd_connection_provider.dart';
 import 'package:auto/core/providers/vehicles_provider.dart';
-import 'package:auto/features/auth/screens/login_screen.dart';
 import 'package:auto/features/diagnostic/screens/diagnostic_screen.dart';
 import 'package:auto/features/home/screens/home_screen.dart';
 import 'package:auto/features/liveData/screens/live_data_screen.dart';
@@ -47,7 +46,8 @@ class MainApp extends StatelessWidget {
 class MainScreen extends StatefulWidget {
   const MainScreen({super.key});
 
-  static final GlobalKey<MainScreenState> mainKey = GlobalKey<MainScreenState>();
+  static final GlobalKey<MainScreenState> mainKey =
+      GlobalKey<MainScreenState>();
 
   @override
   State<MainScreen> createState() => MainScreenState();
@@ -103,16 +103,8 @@ class MainScreenState extends State<MainScreen> {
       );
     }
 
-    final auth = context.watch<AuthProvider>();
-    if (!auth.isLoggedIn) {
-      return const LoginScreen(isRootGate: true);
-    }
-
     return Scaffold(
-      body: IndexedStack(
-        index: currentIndex,
-        children: pages,
-      ),
+      body: IndexedStack(index: currentIndex, children: pages),
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),

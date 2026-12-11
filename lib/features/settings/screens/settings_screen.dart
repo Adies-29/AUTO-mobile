@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:auto/features/shared/widgets/my_app_bar.dart';
+
 import '../widgets/garasi.dart';
+
 import 'package:auto/features/shared/widgets/pilihan_koneksi.dart';
 import 'package:auto/features/liveData/screens/live_data_screen.dart';
 import 'package:auto/features/home/widgets/dialog_cara_menghubungkan.dart';
@@ -23,7 +25,9 @@ class SettingsScreen extends StatelessWidget {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent, // Agar ujung melengkungnya terlihat
-      barrierColor: Colors.black.withValues(alpha: 0.5), // Layar belakang jadi gelap
+      barrierColor: Colors.black.withValues(
+        alpha: 0.5,
+      ), // Layar belakang jadi gelap
       builder: (context) {
         return const PilihanKoneksiSheet();
       },
@@ -48,8 +52,9 @@ class SettingsScreen extends StatelessWidget {
   }
 
   Future<void> _openWhatsApp() async {
-    const String phoneNumber = '6281217627226'; 
-    const String message = 'Halo Admin AUTO, saya butuh bantuan terkait aplikasi.';
+    const String phoneNumber = '6281217627226';
+    const String message =
+        'Halo Admin AUTO, saya butuh bantuan terkait aplikasi.';
 
     final Uri url = Uri.parse(
       'https://wa.me/$phoneNumber?text=${Uri.encodeComponent(message)}',
@@ -67,7 +72,7 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: MyAppBar(title: 'Settings'), 
+      appBar: MyAppBar(title: 'Settings'),
       body: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
         child: Column(
@@ -80,14 +85,12 @@ class SettingsScreen extends StatelessWidget {
                   onTap: () {
                     Navigator.push(
                       context,
-                      MaterialPageRoute(
-                        builder: (context) => const Garasi(), 
-                      ),
+                      MaterialPageRoute(builder: (context) => const Garasi()),
                     );
                   },
                 ),
-                  // Fungsi untuk memunculkan modal Koneksi dari bawah
-                
+                // Fungsi untuk memunculkan modal Koneksi dari bawah
+
                 _buildDivider(),
                 _SettingsItem(
                   icon: Icons.cable_outlined,
@@ -116,9 +119,7 @@ class SettingsScreen extends StatelessWidget {
                   onTap: () {
                     Navigator.push(
                       context,
-                      MaterialPageRoute(
-                        builder: (context) => LiveDataScreen(), 
-                      ),
+                      MaterialPageRoute(builder: (context) => LiveDataScreen()),
                     );
                   },
                 ),
@@ -130,7 +131,7 @@ class SettingsScreen extends StatelessWidget {
                     Navigator.push(
                       context,
                       MaterialPageRoute(
-                        builder: (context) => DialogCaraMenghubungkan(), 
+                        builder: (context) => DialogCaraMenghubungkan(),
                       ),
                     );
                   },
@@ -144,7 +145,7 @@ class SettingsScreen extends StatelessWidget {
                   icon: Icons.auto_awesome_outlined,
                   title: 'Tanya Ai',
                   onTap: () {
-                     Navigator.push(
+                    Navigator.push(
                       context,
                       MaterialPageRoute(
                         builder: (context) => const TanyaAiScreen(),
@@ -156,7 +157,7 @@ class SettingsScreen extends StatelessWidget {
                 _SettingsItem(
                   icon: Icons.support_agent_outlined,
                   title: 'Support',
-                  onTap: () => _openWhatsApp(), 
+                  onTap: () => _openWhatsApp(),
                 ),
                 _buildDivider(),
                 _SettingsItem(

@@ -45,13 +45,13 @@ class _LoginFormState extends State<LoginForm> {
 
     try {
       await context.read<AuthProvider>().login(
-            _emailController.text.trim(),
-            _passwordController.text,
-          );
+        _emailController.text.trim(),
+        _passwordController.text,
+      );
       if (!mounted) return;
       unawaited(context.read<VehiclesProvider>().fetchVehicles());
       if (!widget.isRootGate && Navigator.canPop(context)) {
-        Navigator.pop(context);
+        Navigator.pop(context, true);
       }
     } catch (e) {
       if (!mounted) return;
@@ -61,9 +61,7 @@ class _LoginFormState extends State<LoginForm> {
       });
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text('Login gagal: $e')),
-        );
+        ..showSnackBar(SnackBar(content: Text('Login gagal: $e')));
     }
   }
 
@@ -149,8 +147,9 @@ class _LoginFormState extends State<LoginForm> {
             textInputAction: TextInputAction.done,
             onFieldSubmitted: (_) => _submit(),
             suffixIcon: IconButton(
-              tooltip:
-                  _obscurePassword ? 'Tampilkan password' : 'Sembunyikan password',
+              tooltip: _obscurePassword
+                  ? 'Tampilkan password'
+                  : 'Sembunyikan password',
               onPressed: () {
                 setState(() => _obscurePassword = !_obscurePassword);
               },
@@ -205,8 +204,9 @@ class _LoginFormState extends State<LoginForm> {
                     height: 20,
                     child: CircularProgressIndicator(
                       strokeWidth: 2.2,
-                      valueColor:
-                          AlwaysStoppedAnimation<Color>(AppColors.white),
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        AppColors.white,
+                      ),
                     ),
                   )
                 : const Text('Masuk'),

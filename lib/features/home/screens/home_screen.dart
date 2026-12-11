@@ -1,9 +1,11 @@
 import 'dart:ui';
 
+import 'package:auto/core/providers/auth_provider.dart';
 import 'package:auto/core/providers/car_status_provider.dart';
 import 'package:auto/core/providers/obd_connection_provider.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:auto/core/theme/spacing.dart';
+import 'package:auto/features/auth/screens/login_screen.dart';
 import 'package:auto/features/home/widgets/home_app_bar.dart';
 import 'package:auto/features/shared/widgets/dialog_baca_lebih_lanjut.dart';
 import 'package:auto/features/shared/widgets/loading_overlay.dart';
@@ -29,14 +31,15 @@ class _HomeScreenState extends State<HomeScreen> {
     int? obdPort,
     String? protocol,
   }) async {
+    if (!context.read<AuthProvider>().isLoggedIn) {
+      final loggedIn = await openLoginScreen(context);
+      if (!loggedIn || !mounted) return;
+    }
+
     final obd = context.read<ObdConnectionProvider>();
     final carStatus = context.read<CarStatusProvider>();
 
-    await obd.connect(
-      obdIp: obdIp,
-      obdPort: obdPort,
-      protocol: protocol,
-    );
+    await obd.connect(obdIp: obdIp, obdPort: obdPort, protocol: protocol);
 
     if (!mounted) return;
     carStatus.updateCarStatus(
@@ -109,7 +112,9 @@ class _HomeScreenState extends State<HomeScreen> {
           backgroundColor: AppColors.background,
           body: const SafeArea(
             child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: AppSpacing.screenPadding),
+              padding: EdgeInsets.symmetric(
+                horizontal: AppSpacing.screenPadding,
+              ),
               child: HomeConnectedScreen(),
             ),
           ),
@@ -119,9 +124,12 @@ class _HomeScreenState extends State<HomeScreen> {
           backgroundColor: AppColors.background,
           body: SafeArea(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.screenPadding),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.screenPadding,
+              ),
               child: _ConnectionErrorBody(
-                errorMessage: obd.errorMessage ?? 'Gagal terhubung ke adapter OBD-II.',
+                errorMessage:
+                    obd.errorMessage ?? 'Gagal terhubung ke adapter OBD-II.',
                 onRetry: () => _connectWithConfig(),
                 onOpenConfig: () => ObdConfigSheet.show(context),
                 onOpenRawLog: () => ObdConfigSheet.showRawLogModal(context),
@@ -136,7 +144,9 @@ class _HomeScreenState extends State<HomeScreen> {
           backgroundColor: AppColors.background,
           body: SafeArea(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.screenPadding),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.screenPadding,
+              ),
               child: Column(
                 children: [
                   const SizedBox(height: 16),
@@ -153,10 +163,7 @@ class _HomeScreenState extends State<HomeScreen> {
         );
     }
 
-    return LoadingOverlay(
-      isLoading: obd.isConnecting,
-      child: content,
-    );
+    return LoadingOverlay(isLoading: obd.isConnecting, child: content);
   }
 }
 
@@ -224,7 +231,11 @@ class _ConnectionErrorBody extends StatelessWidget {
           ),
           child: Column(
             children: [
-              const Icon(Icons.wifi_off_rounded, size: 48, color: AppColors.anomali),
+              const Icon(
+                Icons.wifi_off_rounded,
+                size: 48,
+                color: AppColors.anomali,
+              ),
               const SizedBox(height: 12),
               const Text(
                 'Koneksi OBD-II Gagal',
@@ -269,8 +280,13 @@ class _ConnectionErrorBody extends StatelessWidget {
               backgroundColor: AppColors.blue,
               foregroundColor: AppColors.white,
               elevation: 0,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(50)),
-              textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(50),
+              ),
+              textStyle: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.bold,
+              ),
             ),
             child: const Text('Coba Hubungkan Ulang'),
           ),
@@ -284,7 +300,9 @@ class _ConnectionErrorBody extends StatelessWidget {
                 style: OutlinedButton.styleFrom(
                   foregroundColor: AppColors.black,
                   side: BorderSide(color: Colors.grey[300]!),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(24),
+                  ),
                 ),
                 child: const Text('Konfigurasi'),
               ),
@@ -296,7 +314,9 @@ class _ConnectionErrorBody extends StatelessWidget {
                 style: OutlinedButton.styleFrom(
                   foregroundColor: AppColors.black,
                   side: BorderSide(color: Colors.grey[300]!),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(24),
+                  ),
                 ),
                 child: const Text('Raw Log'),
               ),
@@ -308,7 +328,9 @@ class _ConnectionErrorBody extends StatelessWidget {
                 style: OutlinedButton.styleFrom(
                   foregroundColor: AppColors.black,
                   side: BorderSide(color: Colors.grey[300]!),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(24),
+                  ),
                 ),
                 child: const Text('Ganti IP'),
               ),
