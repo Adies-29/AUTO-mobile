@@ -6,6 +6,7 @@ import 'package:auto/features/auth/widgets/auth_header.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+
 class LoginScreen extends StatelessWidget {
   const LoginScreen({super.key});
 
@@ -18,9 +19,10 @@ class LoginScreen extends StatelessWidget {
         body: SafeArea(
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final minHeight = constraints.maxHeight > 64
+              final availableHeight = constraints.maxHeight > 64
                   ? constraints.maxHeight - 64
                   : 0.0;
+              final minHeight = availableHeight * 0.9;
 
               return SingleChildScrollView(
                 keyboardDismissBehavior:
@@ -36,14 +38,14 @@ class LoginScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       const Center(child: AutoLogo()),
-                      const SizedBox(height: 28),
+                      const SizedBox(height: 24),
                       const AuthHeader(
                         title: 'Masuk',
                         subtitle: 'Selamat datang kembali',
                         titleColor: AppColors.white,
                         subtitleColor: AppColors.statusGrey,
                       ),
-                      const SizedBox(height: 32),
+                      const SizedBox(height: 28),
                       const LoginForm(),
                     ],
                   ),

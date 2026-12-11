@@ -1,10 +1,9 @@
 import 'package:provider/provider.dart';
 import 'package:auto/core/providers/auth_provider.dart';
 import 'package:auto/core/theme/colors.dart';
-
+import 'package:auto/core/theme/spacing.dart';
 import 'package:auto/features/shared/widgets/app_text_field.dart';
 import 'package:flutter/material.dart';
-
 
 class RegisterForm extends StatefulWidget {
   const RegisterForm({super.key});
@@ -17,7 +16,11 @@ class _RegisterFormState extends State<RegisterForm> {
   final _nameController = TextEditingController();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _confirmPasswordController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
+
+  bool _obscurePassword = true;
+  bool _obscureConfirmPassword = true;
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
@@ -31,9 +34,8 @@ class _RegisterFormState extends State<RegisterForm> {
       Navigator.pop(context);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Register gagal: $e')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Register gagal: $e')));
     }
   }
 
@@ -42,6 +44,7 @@ class _RegisterFormState extends State<RegisterForm> {
     _nameController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
+    _confirmPasswordController.dispose();
     super.dispose();
   }
 
@@ -55,6 +58,7 @@ class _RegisterFormState extends State<RegisterForm> {
           AppTextField(
             controller: _nameController,
             label: 'Nama',
+            prefixIcon: Icons.person_outline_rounded,
             validator: (v) =>
                 v == null || v.isEmpty ? 'Nama wajib diisi' : null,
           ),
@@ -62,6 +66,7 @@ class _RegisterFormState extends State<RegisterForm> {
           AppTextField(
             controller: _emailController,
             label: 'Email',
+            prefixIcon: Icons.mail_outline_rounded,
             keyboardType: TextInputType.emailAddress,
             validator: (v) =>
                 v == null || v.isEmpty ? 'Email wajib diisi' : null,
@@ -70,22 +75,77 @@ class _RegisterFormState extends State<RegisterForm> {
           AppTextField(
             controller: _passwordController,
             label: 'Password',
-            obscureText: true,
+            prefixIcon: Icons.lock_outline_rounded,
+            obscureText: _obscurePassword,
+            suffixIcon: IconButton(
+              tooltip: _obscurePassword
+                  ? 'Tampilkan password'
+                  : 'Sembunyikan password',
+              onPressed: () {
+                setState(() => _obscurePassword = !_obscurePassword);
+              },
+              icon: Icon(
+                _obscurePassword
+                    ? Icons.visibility_off_outlined
+                    : Icons.visibility_outlined,
+                size: 20,
+                color: AppColors.statusGrey,
+              ),
+            ),
             validator: (v) =>
                 v == null || v.isEmpty ? 'Password wajib diisi' : null,
           ),
-          const SizedBox(height: 24),
-          ElevatedButton(
-            onPressed: _submit,
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.blue,
-              foregroundColor: AppColors.white,
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
+          const SizedBox(height: 16),
+          AppTextField(
+            controller: _confirmPasswordController,
+            label: 'Konfirmasi Password',
+            hintText: 'Masukkan kembali password',
+            prefixIcon: Icons.lock_outline_rounded,
+            obscureText: _obscureConfirmPassword,
+            textInputAction: TextInputAction.done,
+            onFieldSubmitted: (_) => _submit(),
+            suffixIcon: IconButton(
+              tooltip: _obscureConfirmPassword
+                  ? 'Tampilkan password'
+                  : 'Sembunyikan password',
+              onPressed: () {
+                setState(
+                  () => _obscureConfirmPassword = !_obscureConfirmPassword,
+                );
+              },
+              icon: Icon(
+                _obscureConfirmPassword
+                    ? Icons.visibility_off_outlined
+                    : Icons.visibility_outlined,
+                size: 20,
+                color: AppColors.statusGrey,
               ),
             ),
-            child: const Text('Daftar', style: TextStyle(fontSize: 16)),
+            validator: (v) {
+              if (v == null || v.isEmpty) {
+                return 'Konfirmasi password wajib diisi';
+              }
+              if (v != _passwordController.text) {
+                return 'Password tidak cocok';
+              }
+              return null;
+            },
+          ),
+          const SizedBox(height: 24),
+          FilledButton(
+            onPressed: _submit,
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.blue,
+              foregroundColor: AppColors.white,
+              minimumSize: const Size.fromHeight(AppSpacing.buttonHeight),
+              shape: const StadiumBorder(),
+              textStyle: const TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            child: const Text('Daftar'),
           ),
           const SizedBox(height: 16),
           TextButton(
