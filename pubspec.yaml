@@ -31,6 +31,7 @@ flutter:
     - assets/images/avanza.png
     - assets/images/auto.png
     - assets/images/mesin.png
+    - assets/images/google_logo.png
 
   fonts:
     - family: Manrope

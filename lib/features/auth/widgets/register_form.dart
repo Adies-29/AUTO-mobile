@@ -1,3 +1,4 @@
+
 import 'dart:async';
 
 import 'package:auto/core/providers/auth_provider.dart';
@@ -18,19 +19,24 @@ class RegisterForm extends StatefulWidget {
 class _RegisterFormState extends State<RegisterForm> {
   final _nameController = TextEditingController();
   final _emailController = TextEditingController();
-  final _phoneController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _confirmPasswordController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
 
   bool _isLoading = false;
   bool _obscurePassword = true;
+  bool _obscureConfirmPassword = true;
   String? _errorBanner;
 
   String? _validateEmail(String? value) {
     final email = value?.trim() ?? '';
     if (email.isEmpty) return 'Email wajib diisi';
+
     final emailPattern = RegExp(r'^[\w\.\-]+@[\w\-]+\.[\w\.\-]+$');
-    if (!emailPattern.hasMatch(email)) return 'Format email tidak valid';
+    if (!emailPattern.hasMatch(email)) {
+      return 'Format email tidak valid';
+    }
+
     return null;
   }
 
@@ -48,19 +54,20 @@ class _RegisterFormState extends State<RegisterForm> {
             _nameController.text.trim(),
             _emailController.text.trim(),
             _passwordController.text,
-            phone: _phoneController.text.trim().isEmpty
-                ? null
-                : _phoneController.text.trim(),
           );
+
       if (!mounted) return;
+
       unawaited(context.read<VehiclesProvider>().fetchVehicles());
       Navigator.of(context).popUntil((route) => route.isFirst);
     } catch (e) {
       if (!mounted) return;
+
       setState(() {
         _isLoading = false;
         _errorBanner = e.toString();
       });
+
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
@@ -73,8 +80,8 @@ class _RegisterFormState extends State<RegisterForm> {
   void dispose() {
     _nameController.dispose();
     _emailController.dispose();
-    _phoneController.dispose();
     _passwordController.dispose();
+    _confirmPasswordController.dispose();
     super.dispose();
   }
 
@@ -87,7 +94,10 @@ class _RegisterFormState extends State<RegisterForm> {
         children: [
           if (_errorBanner != null) ...[
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 10,
+              ),
               decoration: BoxDecoration(
                 color: AppColors.anomali.withValues(alpha: 0.14),
                 borderRadius: BorderRadius.circular(12),
@@ -142,29 +152,21 @@ class _RegisterFormState extends State<RegisterForm> {
           ),
           const SizedBox(height: 14),
           AppTextField(
-            controller: _phoneController,
-            label: 'No. HP (Opsional)',
-            showLabel: false,
-            hintText: 'Nomor HP (opsional)',
-            prefixIcon: Icons.phone_outlined,
-            keyboardType: TextInputType.phone,
-            textInputAction: TextInputAction.next,
-          ),
-          const SizedBox(height: 14),
-          AppTextField(
             controller: _passwordController,
             label: 'Password',
             showLabel: false,
             hintText: 'Minimal 6 karakter',
             prefixIcon: Icons.lock_outline_rounded,
             obscureText: _obscurePassword,
-            textInputAction: TextInputAction.done,
-            onFieldSubmitted: (_) => _submit(),
+            textInputAction: TextInputAction.next,
             suffixIcon: IconButton(
-              tooltip:
-                  _obscurePassword ? 'Tampilkan password' : 'Sembunyikan password',
+              tooltip: _obscurePassword
+                  ? 'Tampilkan password'
+                  : 'Sembunyikan password',
               onPressed: () {
-                setState(() => _obscurePassword = !_obscurePassword);
+                setState(() {
+                  _obscurePassword = !_obscurePassword;
+                });
               },
               icon: Icon(
                 _obscurePassword
@@ -175,12 +177,53 @@ class _RegisterFormState extends State<RegisterForm> {
               ),
             ),
             validator: (v) {
-              if (v == null || v.isEmpty) return 'Password wajib diisi';
-              if (v.length < 6) return 'Password minimal 6 karakter';
+              if (v == null || v.isEmpty) {
+                return 'Password wajib diisi';
+              }
+              if (v.length < 6) {
+                return 'Password minimal 6 karakter';
+              }
               return null;
             },
           ),
-          const SizedBox(height: 22),
+          const SizedBox(height: 16),
+          AppTextField(
+            controller: _confirmPasswordController,
+            label: 'Konfirmasi Password',
+            showLabel: false,
+            hintText: 'Masukkan kembali password',
+            prefixIcon: Icons.lock_outline_rounded,
+            obscureText: _obscureConfirmPassword,
+            textInputAction: TextInputAction.done,
+            onFieldSubmitted: (_) => _submit(),
+            suffixIcon: IconButton(
+              tooltip: _obscureConfirmPassword
+                  ? 'Tampilkan password'
+                  : 'Sembunyikan password',
+              onPressed: () {
+                setState(() {
+                  _obscureConfirmPassword = !_obscureConfirmPassword;
+                });
+              },
+              icon: Icon(
+                _obscureConfirmPassword
+                    ? Icons.visibility_off_outlined
+                    : Icons.visibility_outlined,
+                size: 20,
+                color: AppColors.statusGrey,
+              ),
+            ),
+            validator: (v) {
+              if (v == null || v.isEmpty) {
+                return 'Konfirmasi password wajib diisi';
+              }
+              if (v != _passwordController.text) {
+                return 'Password tidak cocok';
+              }
+              return null;
+            },
+          ),
+          const SizedBox(height: 24),
           FilledButton(
             onPressed: _isLoading ? null : _submit,
             style: FilledButton.styleFrom(

@@ -1,9 +1,12 @@
+
 import 'dart:async';
 
 import 'package:auto/core/providers/auth_provider.dart';
 import 'package:auto/core/providers/vehicles_provider.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:auto/core/theme/spacing.dart';
+import 'package:auto/features/auth/screens/register_screen.dart';
+import 'package:auto/features/auth/widgets/google_sign_in_button.dart';
 import 'package:auto/features/shared/widgets/app_text_field.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -29,8 +32,12 @@ class _LoginFormState extends State<LoginForm> {
   String? _validateEmail(String? value) {
     final email = value?.trim() ?? '';
     if (email.isEmpty) return 'Email wajib diisi';
+
     final emailPattern = RegExp(r'^[\w\.\-]+@[\w\-]+\.[\w\.\-]+$');
-    if (!emailPattern.hasMatch(email)) return 'Format email tidak valid';
+    if (!emailPattern.hasMatch(email)) {
+      return 'Format email tidak valid';
+    }
+
     return null;
   }
 
@@ -48,17 +55,22 @@ class _LoginFormState extends State<LoginForm> {
             _emailController.text.trim(),
             _passwordController.text,
           );
+
       if (!mounted) return;
+
       unawaited(context.read<VehiclesProvider>().fetchVehicles());
+
       if (!widget.isRootGate && Navigator.canPop(context)) {
         Navigator.pop(context);
       }
     } catch (e) {
       if (!mounted) return;
+
       setState(() {
         _isLoading = false;
         _errorBanner = e.toString();
       });
+
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
@@ -75,6 +87,21 @@ class _LoginFormState extends State<LoginForm> {
           content: Text('Hubungi Admin armada AUTO untuk reset password.'),
         ),
       );
+  }
+
+  void _showGoogleInfo() {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(content: Text('Google Sign-In belum tersedia')),
+      );
+  }
+
+  void _goToRegister() {
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (_) => const RegisterScreen()),
+    );
   }
 
   @override
@@ -96,7 +123,10 @@ class _LoginFormState extends State<LoginForm> {
         children: [
           if (visibleError != null) ...[
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 10,
+              ),
               decoration: BoxDecoration(
                 color: AppColors.anomali.withValues(alpha: 0.14),
                 borderRadius: BorderRadius.circular(12),
@@ -128,6 +158,46 @@ class _LoginFormState extends State<LoginForm> {
             ),
             const SizedBox(height: 14),
           ],
+          GoogleSignInButton(
+            onPressed: _isLoading ? null : _showGoogleInfo,
+          ),
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              const Expanded(
+                child: Divider(
+                  color: AppColors.border,
+                  height: 1,
+                  thickness: 1,
+                ),
+              ),
+              Flexible(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      'or continue with email',
+                      style: const TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: AppColors.statusGrey,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const Expanded(
+                child: Divider(
+                  color: AppColors.border,
+                  height: 1,
+                  thickness: 1,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
           AppTextField(
             controller: _emailController,
             label: 'Email',
@@ -149,10 +219,13 @@ class _LoginFormState extends State<LoginForm> {
             textInputAction: TextInputAction.done,
             onFieldSubmitted: (_) => _submit(),
             suffixIcon: IconButton(
-              tooltip:
-                  _obscurePassword ? 'Tampilkan password' : 'Sembunyikan password',
+              tooltip: _obscurePassword
+                  ? 'Tampilkan password'
+                  : 'Sembunyikan password',
               onPressed: () {
-                setState(() => _obscurePassword = !_obscurePassword);
+                setState(() {
+                  _obscurePassword = !_obscurePassword;
+                });
               },
               icon: Icon(
                 _obscurePassword
@@ -171,7 +244,10 @@ class _LoginFormState extends State<LoginForm> {
               onPressed: _showForgotPasswordInfo,
               style: TextButton.styleFrom(
                 foregroundColor: AppColors.blue,
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 4,
+                  vertical: 4,
+                ),
                 minimumSize: const Size(0, 36),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 textStyle: const TextStyle(
@@ -205,27 +281,40 @@ class _LoginFormState extends State<LoginForm> {
                     height: 20,
                     child: CircularProgressIndicator(
                       strokeWidth: 2.2,
-                      valueColor:
-                          AlwaysStoppedAnimation<Color>(AppColors.white),
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        AppColors.white,
+                      ),
                     ),
                   )
                 : const Text('Masuk'),
           ),
-          if (!widget.isRootGate && Navigator.canPop(context)) ...[
-            const SizedBox(height: 8),
-            TextButton(
-              onPressed: _isLoading ? null : () => Navigator.pop(context),
-              style: TextButton.styleFrom(
-                foregroundColor: AppColors.statusGrey,
-                textStyle: const TextStyle(
-                  fontFamily: 'Manrope',
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: _isLoading ? null : _goToRegister,
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.statusGrey,
+              textStyle: const TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
               ),
-              child: const Text('Kembali'),
             ),
-          ],
+            child: Text.rich(
+              TextSpan(
+                text: 'Belum punya akun? ',
+                children: const [
+                  TextSpan(
+                    text: 'Daftar',
+                    style: TextStyle(
+                      color: AppColors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ),
         ],
       ),
     );
