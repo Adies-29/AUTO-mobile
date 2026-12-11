@@ -142,4 +142,66 @@ void main() {
     expect(cleanedUp, isTrue);
     rejectedClient.dispose();
   });
+
+  test('AuthProvider.handleUnauthorized is idempotent under concurrent runtime 401s', () async {
+    var cleanupCount = 0;
+    var navCount = 0;
+
+    final mockHttp = MockClient((request) async {
+      if (request.url.path == '/api/v1/auth/login') {
+        return http.Response(
+          jsonEncode({
+            'accessToken': 'valid-jwt-1',
+            'user': {
+              'id': '11111111-1111-4111-8111-111111111111',
+              'name': 'Driver Test',
+              'email': 'driver@auto.local',
+              'role': 'DRIVER',
+            },
+          }),
+          200,
+        );
+      }
+      return http.Response(jsonEncode({'message': 'Token expired'}), 401);
+    });
+
+    final apiClient = ApiClient(
+      httpClient: mockHttp,
+      baseUrlProvider: () => 'http://localhost:3000',
+    );
+    final auth = AuthProvider(
+      apiClient: apiClient,
+      onLogoutCleanup: () async {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        cleanupCount += 1;
+      },
+      onSessionExpiredNavigation: () {
+        navCount += 1;
+      },
+    );
+    apiClient.attachUnauthorizedHandler(auth.handleUnauthorized);
+
+    await auth.login('driver@auto.local', 'Driver123!');
+    expect(auth.isLoggedIn, isTrue);
+
+    // Parallel runtime 401s should only execute cleanup & navigation once
+    await expectLater(
+      Future.wait([
+        apiClient.get('/api/v1/vehicles'),
+        apiClient.get('/api/v1/maintenance/vehicles/22222222-2222-4222-8222-222222222222'),
+      ]),
+      throwsA(predicate<ApiException>((e) => e.isUnauthorized)),
+    );
+
+    expect(auth.isLoggedIn, isFalse);
+    expect(auth.accessToken, isNull);
+    expect(auth.errorMessage, contains('Sesi telah berakhir'));
+    expect(cleanupCount, equals(1));
+    expect(navCount, equals(1));
+
+    // Subsequent 401 after logout stays no-op
+    await auth.handleUnauthorized();
+    expect(cleanupCount, equals(1));
+    apiClient.dispose();
+  });
 }

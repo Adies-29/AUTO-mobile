@@ -32,6 +32,7 @@ class ApiClient {
   ApiClient({
     http.Client? httpClient,
     this.baseUrlProvider,
+    this.onUnauthorized,
     this.timeout = const Duration(seconds: 10),
   }) : _httpClient = httpClient ?? http.Client();
 
@@ -41,6 +42,7 @@ class ApiClient {
 
   final http.Client _httpClient;
   String Function()? baseUrlProvider;
+  Future<void> Function()? onUnauthorized;
   final Duration timeout;
 
   String? _accessToken;
@@ -49,6 +51,10 @@ class ApiClient {
 
   void attachBaseUrlProvider(String Function() provider) {
     baseUrlProvider = provider;
+  }
+
+  void attachUnauthorizedHandler(Future<void> Function()? handler) {
+    onUnauthorized = handler;
   }
 
   Future<String?> loadStoredToken() async {
@@ -201,10 +207,26 @@ class ApiClient {
       return jsonDecode(utf8.decode(response.bodyBytes));
     }
 
+    if (response.statusCode == 401 && !_isExcludedAuthPath(normalizedPath)) {
+      try {
+        await onUnauthorized?.call();
+      } catch (_) {
+        // Always throw the structured ApiException even if cleanup throws
+      }
+    }
+
     throw ApiException(
       message: _extractErrorMessage(response),
       statusCode: response.statusCode,
     );
+  }
+
+  bool _isExcludedAuthPath(String normalizedPath) {
+    final pathOnly = normalizedPath.split('?').first;
+    return pathOnly == '/api/v1/auth/login' ||
+        pathOnly == '/api/v1/auth/register' ||
+        pathOnly.endsWith('/auth/login') ||
+        pathOnly.endsWith('/auth/register');
   }
 
   String _extractErrorMessage(http.Response response) {

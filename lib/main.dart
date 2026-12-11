@@ -21,11 +21,15 @@ void main() {
 class MainApp extends StatelessWidget {
   const MainApp({super.key});
 
+  static final GlobalKey<NavigatorState> navigatorKey =
+      GlobalKey<NavigatorState>();
+
   @override
   Widget build(BuildContext context) {
     return MultiProvider(
-      providers: buildAppProviders(),
+      providers: buildAppProviders(navigatorKey: navigatorKey),
       child: MaterialApp(
+        navigatorKey: navigatorKey,
         title: 'AUTO Mobile',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(

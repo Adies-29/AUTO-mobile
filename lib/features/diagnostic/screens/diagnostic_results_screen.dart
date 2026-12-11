@@ -3,6 +3,7 @@ import 'package:auto/core/providers/diagnostics_provider.dart';
 import 'package:auto/core/providers/obd_connection_provider.dart';
 import 'package:auto/core/providers/vehicles_provider.dart';
 import 'package:auto/core/theme/colors.dart';
+import 'package:auto/core/theme/spacing.dart';
 import 'package:auto/features/diagnostic/screens/diagnostic_detail.dart';
 import 'package:auto/features/diagnostic/screens/dialog_pengertian_diag.dart';
 import 'package:auto/features/diagnostic/screens/models/dtc_model.dart';
@@ -120,10 +121,136 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
     }
   }
 
+  Future<void> _confirmAndClearDtcs() async {
+    final obd = context.read<ObdConnectionProvider>();
+    final vehiclesProvider = context.read<VehiclesProvider>();
+    final diagnosticsProvider = context.read<DiagnosticsProvider>();
+    final carStatus = context.read<CarStatusProvider>();
+
+    if (!obd.isConnected) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Adapter OBD-II belum terhubung. Hubungkan Wi-Fi OBD-II terlebih dahulu.',
+            ),
+          ),
+        );
+      return;
+    }
+
+    final targetVehicleId =
+        vehiclesProvider.activeVehicle?.id ?? vehiclesProvider.selectedVehicleId;
+    if (targetVehicleId == null || targetVehicleId.isEmpty) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Pilih mobil aktif di Garasi terlebih dahulu.'),
+          ),
+        );
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text(
+          'Hapus Kode DTC (Mode 04)?',
+          style: TextStyle(
+            fontFamily: 'Manrope',
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            color: AppColors.primary,
+          ),
+        ),
+        content: const Text(
+          'Perintah Mode 04 akan mereset memori kode error & lampu Check Engine pada ECU, lalu menyinkronkan status DTC di server menjadi RESOLVED. Lanjutkan?',
+          style: TextStyle(
+            fontFamily: 'Manrope',
+            fontSize: 13,
+            color: AppColors.secondary,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text(
+              'Batal',
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                color: AppColors.secondary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.anomali,
+              foregroundColor: AppColors.white,
+              elevation: 0,
+            ),
+            child: const Text(
+              'Hapus DTC',
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    try {
+      final result = await diagnosticsProvider.clearAndSyncDtcs(
+        vehicleId: targetVehicleId,
+        clearEcuDtcs: obd.clearDtcs,
+        onHealthUpdated: (healthScore, healthStatus) {
+          vehiclesProvider.updateVehicleHealth(
+            targetVehicleId,
+            healthScore: healthScore,
+            healthStatus: healthStatus,
+          );
+        },
+        onVehicleHealthChanged: (id) async {
+          await vehiclesProvider.refreshVehicle(id);
+        },
+      );
+
+      if (!mounted) return;
+      if (result.ecuCleared) {
+        carStatus.updateCarStatus(
+          hasError: result.remainingDtcs.isNotEmpty || obd.hasCoolantWarning,
+          dtcList: result.remainingDtcs,
+          isConnected: obd.isConnected,
+        );
+      }
+
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(result.message)));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('Gagal menghapus DTC Mode 04: $e')),
+        );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final diagnostics = context.watch<DiagnosticsProvider>();
     final vehiclesProvider = context.watch<VehiclesProvider>();
+    final obd = context.watch<ObdConnectionProvider>();
     final activeVehicle = vehiclesProvider.activeVehicle;
 
     final List<DtcModel> currentList = diagnostics.hasCompletedScan
@@ -292,7 +419,7 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
                                   : AppColors.anomali)
                           .withValues(alpha: 0.25),
                     ),
-                    child: diagnostics.isScanning
+                    child: (diagnostics.isScanning || diagnostics.isClearingDtcs)
                         ? const Padding(
                             padding: EdgeInsets.all(22),
                             child: CircularProgressIndicator(strokeWidth: 3),
@@ -314,13 +441,15 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  diagnostics.isScanning
-                      ? 'Memindai ECU (Mode 03)...'
-                      : showReadyPrompt
-                          ? 'Siap Memindai ECU\nTekan Scan DTC di bawah'
-                          : showHealthyAfterScan || currentList.isEmpty
-                              ? 'Mesin Sehat — Tidak Ada\nKode Kerusakan'
-                              : '${currentList.length} Kode Kerusakan\nDitemukan',
+                  diagnostics.isClearingDtcs
+                      ? 'Menghapus DTC ECU (Mode 04)...'
+                      : diagnostics.isScanning
+                          ? 'Memindai ECU (Mode 03)...'
+                          : showReadyPrompt
+                              ? 'Siap Memindai ECU\nTekan Scan DTC di bawah'
+                              : showHealthyAfterScan || currentList.isEmpty
+                                  ? 'Mesin Sehat — Tidak Ada\nKode Kerusakan'
+                                  : '${currentList.length} Kode Kerusakan\nDitemukan',
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     fontFamily: 'Manrope',
@@ -385,14 +514,62 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
           ),
           Padding(
             padding: const EdgeInsets.only(left: 16, right: 16, bottom: 16),
-            child: AppButton(
-              label: diagnostics.isScanning
-                  ? 'Memindai...'
-                  : diagnostics.hasCompletedScan
-                      ? 'Scan Ulang DTC'
-                      : 'Scan DTC',
-              variant: AppButtonVariant.filled,
-              onPressed: diagnostics.isScanning ? null : _performRealDtcScan,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (currentList.isNotEmpty && obd.isConnected) ...[
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: AppSpacing.buttonHeight,
+                      child: OutlinedButton.icon(
+                        onPressed: (diagnostics.isScanning ||
+                                diagnostics.isClearingDtcs)
+                            ? null
+                            : _confirmAndClearDtcs,
+                        icon: const Icon(
+                          Icons.cleaning_services_outlined,
+                          size: 18,
+                        ),
+                        label: Text(
+                          diagnostics.isClearingDtcs
+                              ? 'Menghapus DTC...'
+                              : 'Hapus DTC (Mode 04)',
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          backgroundColor:
+                              AppColors.anomali.withValues(alpha: 0.10),
+                          foregroundColor: AppColors.anomali,
+                          side: const BorderSide(
+                            color: AppColors.anomali,
+                            width: 1.2,
+                          ),
+                          shape: const StadiumBorder(),
+                          textStyle: const TextStyle(
+                            fontFamily: 'Manrope',
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                AppButton(
+                  label: diagnostics.isScanning
+                      ? 'Memindai...'
+                      : diagnostics.hasCompletedScan
+                          ? 'Scan Ulang DTC'
+                          : 'Scan DTC',
+                  variant: AppButtonVariant.filled,
+                  onPressed:
+                      (diagnostics.isScanning || diagnostics.isClearingDtcs)
+                          ? null
+                          : _performRealDtcScan,
+                ),
+              ],
             ),
           ),
         ],

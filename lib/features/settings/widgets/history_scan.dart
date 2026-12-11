@@ -33,7 +33,9 @@ class _HistoryScanScreenState extends State<HistoryScanScreen> {
       final target = _findTargetVehicle(context.read<VehiclesProvider>());
       if (target != null) {
         _resolvedVehicleId = target.id;
-        unawaited(context.read<DiagnosticsProvider>().fetchVehicleHistory(target.id));
+        unawaited(
+          context.read<DiagnosticsProvider>().fetchVehicleHistory(target.id),
+        );
       }
     });
   }
@@ -45,6 +47,43 @@ class _HistoryScanScreenState extends State<HistoryScanScreen> {
     final hh = local.hour.toString().padLeft(2, '0');
     final min = local.minute.toString().padLeft(2, '0');
     return '${local.year}-$mm-$dd $hh:$min';
+  }
+
+  Future<void> _handleAcknowledge(
+    BuildContext context,
+    AnomalyAlertRecord alert,
+    String vehicleId,
+  ) async {
+    final diagnostics = context.read<DiagnosticsProvider>();
+    final vehicles = context.read<VehiclesProvider>();
+    try {
+      final ok = await diagnostics.acknowledgeAlert(
+        alert.id,
+        vehicleId: vehicleId,
+        onVehicleHealthChanged: (id) async {
+          await vehicles.refreshVehicle(id);
+        },
+      );
+      if (!context.mounted) return;
+      if (ok) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Alert ditandai sudah ditinjau • Skor kesehatan diperbarui',
+              ),
+            ),
+          );
+      }
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('Gagal menandai alert: $e')),
+        );
+    }
   }
 
   @override
@@ -100,12 +139,18 @@ class _HistoryScanScreenState extends State<HistoryScanScreen> {
       );
     }
 
-    if (diagnostics.historyErrorMessage != null && dtcs.isEmpty && alerts.isEmpty) {
+    if (diagnostics.historyErrorMessage != null &&
+        dtcs.isEmpty &&
+        alerts.isEmpty) {
       return ListView(
         padding: const EdgeInsets.all(24),
         children: [
           const SizedBox(height: 80),
-          const Icon(Icons.cloud_off_rounded, size: 52, color: AppColors.anomali),
+          const Icon(
+            Icons.cloud_off_rounded,
+            size: 52,
+            color: AppColors.anomali,
+          ),
           const SizedBox(height: 12),
           Text(
             diagnostics.historyErrorMessage!,
@@ -159,9 +204,42 @@ class _HistoryScanScreenState extends State<HistoryScanScreen> {
       );
     }
 
+    final unresolvedCount = dtcs.where((d) => !d.isResolved).length;
+    final unacknowledgedCount = alerts.where((a) => !a.isAcknowledged).length;
+
     return ListView(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
       children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF2F2F7),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.analytics_outlined,
+                size: 18,
+                color: AppColors.primary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Ringkasan: $unresolvedCount DTC Aktif • $unacknowledgedCount Alert Belum Ditinjau',
+                  style: const TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
         if (dtcs.isNotEmpty) ...[
           const Text(
             'Riwayat Kode DTC ECU',
@@ -207,9 +285,11 @@ class _HistoryScanScreenState extends State<HistoryScanScreen> {
             _AlertHistoryItem(
               alert: alerts[i],
               formattedDate: _formatDate(alerts[i].createdAt),
+              isAcknowledging: diagnostics.isAcknowledgingAlert(alerts[i].id),
+              onAcknowledge: () =>
+                  _handleAcknowledge(context, alerts[i], vehicleId),
             ),
-            if (i < alerts.length - 1)
-              const Divider(color: AppColors.border, height: 24),
+            if (i < alerts.length - 1) const SizedBox(height: 12),
           ],
         ],
       ],
@@ -250,7 +330,10 @@ class _DtcHistoryItem extends StatelessWidget {
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
                   decoration: BoxDecoration(
                     color: (isWarning ? AppColors.anomali : AppColors.success)
                         .withValues(alpha: 0.12),
@@ -292,7 +375,8 @@ class _DtcHistoryItem extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        record.description ?? 'Kode kesalahan ECU (${record.code})',
+                        record.description ??
+                            'Kode kesalahan ECU (${record.code})',
                         style: const TextStyle(
                           fontSize: 12,
                           color: AppColors.secondary,
@@ -314,76 +398,190 @@ class _AlertHistoryItem extends StatelessWidget {
   const _AlertHistoryItem({
     required this.alert,
     required this.formattedDate,
+    required this.isAcknowledging,
+    required this.onAcknowledge,
   });
 
   final AnomalyAlertRecord alert;
   final String formattedDate;
+  final bool isAcknowledging;
+  final VoidCallback onAcknowledge;
 
   @override
   Widget build(BuildContext context) {
-    final isCritical =
-        alert.severity == 'CRITICAL' || alert.severity == 'HIGH';
+    final isCritical = alert.isCriticalOrHigh;
+    final ackColor = alert.isAcknowledged
+        ? AppColors.success
+        : (isCritical ? AppColors.anomali : const Color(0xFFB45309));
+    final ackBg = alert.isAcknowledged
+        ? AppColors.success.withValues(alpha: 0.14)
+        : (isCritical
+            ? AppColors.anomali.withValues(alpha: 0.14)
+            : const Color(0xFFF59E0B).withValues(alpha: 0.14));
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              formattedDate,
-              style: const TextStyle(
-                fontSize: 11,
-                color: AppColors.secondary,
+    final borderColor = (!alert.isAcknowledged && isCritical)
+        ? AppColors.anomali.withValues(alpha: 0.30)
+        : AppColors.border;
+
+    final chips = alert.metricChips;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                formattedDate,
+                style: const TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 11,
+                  color: AppColors.secondary,
+                ),
               ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: ackBg,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  alert.isAcknowledged ? 'Sudah Ditinjau' : 'Belum Ditinjau',
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: ackColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${alert.source} • ${alert.severity}',
+            style: TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+              color: isCritical ? AppColors.anomali : const Color(0xFFB45309),
             ),
-            Text(
-              '${alert.source} • ${alert.severity}',
-              style: TextStyle(
-                fontFamily: 'Manrope',
-                fontSize: 10,
-                fontWeight: FontWeight.w800,
-                color: isCritical ? AppColors.anomali : const Color(0xFFB45309),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                alert.isAcknowledged
+                    ? Icons.check_circle_outline_rounded
+                    : Icons.notifications_active_outlined,
+                size: 20,
+                color: alert.isAcknowledged
+                    ? AppColors.success
+                    : (isCritical ? AppColors.anomali : AppColors.primary),
               ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      alert.title,
+                      style: const TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.black,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      alert.description,
+                      style: const TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 12,
+                        color: AppColors.secondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (chips.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: chips
+                  .map(
+                    (chip) => Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF2F2F7),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        chip,
+                        style: const TextStyle(
+                          fontFamily: 'Manrope',
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                    ),
+                  )
+                  .toList(growable: false),
             ),
           ],
-        ),
-        const SizedBox(height: 6),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(
-              Icons.notifications_active_outlined,
-              size: 20,
-              color: isCritical ? AppColors.anomali : AppColors.primary,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    alert.title,
+          if (!alert.isAcknowledged) ...[
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerRight,
+              child: SizedBox(
+                height: 34,
+                child: OutlinedButton.icon(
+                  onPressed: isAcknowledging ? null : onAcknowledge,
+                  icon: isAcknowledging
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.check_rounded, size: 16),
+                  label: Text(
+                    isAcknowledging ? 'Menyimpan...' : 'Tandai Ditinjau',
                     style: const TextStyle(
-                      fontSize: 13,
+                      fontFamily: 'Manrope',
+                      fontSize: 11,
                       fontWeight: FontWeight.w700,
-                      color: AppColors.black,
                     ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    alert.description,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: AppColors.secondary,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.primary,
+                    side: const BorderSide(color: AppColors.primary),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20),
                     ),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
                   ),
-                ],
+                ),
               ),
             ),
           ],
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

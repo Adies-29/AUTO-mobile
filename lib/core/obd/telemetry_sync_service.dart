@@ -24,7 +24,9 @@ class TelemetrySyncService {
     http.Client? httpClient,
     SocketFactory? socketFactory,
     this.tokenProvider,
+    this.userRoleProvider,
     this.onStatusChanged,
+    this.onAnomalyAlert,
   })  : _httpClient = httpClient ?? http.Client(),
         _socketFactory = socketFactory ?? _defaultSocketFactory;
 
@@ -47,7 +49,9 @@ class TelemetrySyncService {
   final http.Client _httpClient;
   final SocketFactory _socketFactory;
   String? Function()? tokenProvider;
+  String? Function()? userRoleProvider;
   final VoidCallback? onStatusChanged;
+  void Function(Map<String, dynamic> alert)? onAnomalyAlert;
 
   final ListQueue<ObdTelemetryPayload> _offlineBuffer =
       ListQueue<ObdTelemetryPayload>(maxBufferCapacity);
@@ -70,6 +74,14 @@ class TelemetrySyncService {
 
   void attachTokenProvider(String? Function() provider) {
     tokenProvider = provider;
+  }
+
+  void attachUserRoleProvider(String? Function() provider) {
+    userRoleProvider = provider;
+  }
+
+  void attachAnomalyAlertHandler(void Function(Map<String, dynamic> alert)? handler) {
+    onAnomalyAlert = handler;
   }
 
   String? get _resolvedAccessToken {
@@ -158,6 +170,9 @@ class TelemetrySyncService {
     socket.onConnect((_) {
       if (!_isActive) return;
       socket.emit('obd:connect', {'vehicleId': vehicleId});
+      if (userRoleProvider?.call()?.trim().toUpperCase() == 'ADMIN') {
+        socket.emit('admin:subscribe_vehicle', {'vehicleId': vehicleId});
+      }
       _lastError = null;
       _setStatus(
         _offlineBuffer.isEmpty ? BackendSyncStatus.syncedLive : BackendSyncStatus.offlineBuffered,
@@ -171,6 +186,8 @@ class TelemetrySyncService {
         _offlineBuffer.isEmpty ? BackendSyncStatus.syncedLive : BackendSyncStatus.offlineBuffered,
       );
     });
+
+    socket.on('anomaly:alert', handleAnomalyAlertPayload);
 
     socket.on('exception', (data) {
       _lastError = 'Validasi server: $data';
@@ -197,6 +214,29 @@ class TelemetrySyncService {
     });
 
     socket.connect();
+  }
+
+  @visibleForTesting
+  void handleAnomalyAlertPayload(dynamic data) {
+    if (!_isActive || data == null) return;
+    Map<String, dynamic>? parsed;
+    if (data is Map<String, dynamic>) {
+      parsed = data;
+    } else if (data is Map) {
+      parsed = Map<String, dynamic>.from(data);
+    } else if (data is String && data.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(data);
+        if (decoded is Map) {
+          parsed = Map<String, dynamic>.from(decoded);
+        }
+      } catch (_) {
+        parsed = null;
+      }
+    }
+    if (parsed != null) {
+      onAnomalyAlert?.call(parsed);
+    }
   }
 
   Future<void> _recoverTripAndFlush() async {

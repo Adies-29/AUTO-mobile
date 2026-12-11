@@ -22,12 +22,20 @@ class ObdConnectionProvider extends ChangeNotifier {
     ObdWifiService? obdWifiService,
     TelemetrySyncService? telemetrySyncService,
     String? Function()? tokenProvider,
-  }) : _obdWifiService = obdWifiService ?? ObdWifiService() {
+    String? Function()? userRoleProvider,
+    void Function(Map<String, dynamic> alert)? onAnomalyAlert,
+  })  : _obdWifiService = obdWifiService ?? ObdWifiService(),
+        _onAnomalyAlertHandler = onAnomalyAlert {
     _syncService = telemetrySyncService ??
         TelemetrySyncService(
           tokenProvider: tokenProvider,
+          userRoleProvider: userRoleProvider,
           onStatusChanged: _handleSyncStatusChanged,
+          onAnomalyAlert: _handleAnomalyAlertFromSync,
         );
+    if (telemetrySyncService != null) {
+      _syncService.attachAnomalyAlertHandler(_handleAnomalyAlertFromSync);
+    }
 
     _telemetrySub = _obdWifiService.telemetryStream.listen(_handleTelemetryData);
     _rawLogsSub = _obdWifiService.rawLogsStream.listen(_handleRawLogsUpdated);
@@ -36,6 +44,7 @@ class ObdConnectionProvider extends ChangeNotifier {
 
   final ObdWifiService _obdWifiService;
   late final TelemetrySyncService _syncService;
+  void Function(Map<String, dynamic> alert)? _onAnomalyAlertHandler;
 
   StreamSubscription<ObdTelemetryData>? _telemetrySub;
   StreamSubscription<List<ObdRawLogEntry>>? _rawLogsSub;
@@ -72,6 +81,19 @@ class ObdConnectionProvider extends ChangeNotifier {
 
   void attachTokenProvider(String? Function() provider) {
     _syncService.attachTokenProvider(provider);
+  }
+
+  void attachUserRoleProvider(String? Function() provider) {
+    _syncService.attachUserRoleProvider(provider);
+  }
+
+  void attachAnomalyAlertHandler(void Function(Map<String, dynamic> alert)? handler) {
+    _onAnomalyAlertHandler = handler;
+  }
+
+  void _handleAnomalyAlertFromSync(Map<String, dynamic> alert) {
+    if (_disposed) return;
+    _onAnomalyAlertHandler?.call(alert);
   }
 
   Future<void> setActiveVehicleId(String vehicleId) async {

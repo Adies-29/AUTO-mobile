@@ -85,6 +85,27 @@ class VehiclesProvider extends ChangeNotifier {
     }
   }
 
+  Future<VehicleModel?> refreshVehicle(String vehicleId) async {
+    try {
+      final response = await _apiClient.get('/api/v1/vehicles/$vehicleId');
+      if (response is! Map<String, dynamic>) {
+        return null;
+      }
+
+      final updated = VehicleModel.fromJson(response);
+      final exists = _vehicles.any((v) => v.id == updated.id);
+      if (exists) {
+        _vehicles = _vehicles.map((v) => v.id == updated.id ? updated : v).toList(growable: true);
+      } else {
+        _vehicles = [updated, ..._vehicles];
+      }
+      _notify();
+      return updated;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<VehicleModel> addVehicle({
     required String licensePlate,
     String? vin,

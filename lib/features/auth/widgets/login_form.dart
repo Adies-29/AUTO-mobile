@@ -86,12 +86,15 @@ class _LoginFormState extends State<LoginForm> {
 
   @override
   Widget build(BuildContext context) {
+    final authError = context.watch<AuthProvider>().errorMessage;
+    final visibleError = _errorBanner ?? authError;
+
     return Form(
       key: _formKey,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_errorBanner != null) ...[
+          if (visibleError != null) ...[
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
@@ -111,7 +114,7 @@ class _LoginFormState extends State<LoginForm> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      _errorBanner!,
+                      visibleError,
                       style: const TextStyle(
                         fontFamily: 'Manrope',
                         fontSize: 12,

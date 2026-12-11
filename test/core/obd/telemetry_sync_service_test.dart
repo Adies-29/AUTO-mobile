@@ -127,4 +127,56 @@ void main() {
 
     syncService.dispose();
   });
+
+  test('TelemetrySyncService forwards anomaly:alert payloads when active and ignores after stopSync', () async {
+    final receivedAlerts = <Map<String, dynamic>>[];
+
+    final syncService = TelemetrySyncService(
+      httpClient: MockClient((_) async => http.Response('Not found', 404)),
+      onAnomalyAlert: receivedAlerts.add,
+      socketFactory: (url, {accessToken}) => sio.io(
+        url,
+        sio.OptionBuilder()
+            .setTransports(['websocket'])
+            .disableAutoConnect()
+            .build(),
+      ),
+    );
+
+    await syncService.startSync(
+      backendBaseUrl: 'http://localhost:3000',
+      vehicleId: '22222222-2222-4222-8222-222222222222',
+    );
+
+    syncService.handleAnomalyAlertPayload({
+      'id': 'alert-1',
+      'vehicleId': '22222222-2222-4222-8222-222222222222',
+      'source': 'RULE_ENGINE',
+      'severity': 'CRITICAL',
+      'title': 'Overheating Mesin',
+      'description': 'Coolant 109°C',
+      'isAcknowledged': false,
+    });
+    syncService.handleAnomalyAlertPayload(
+      jsonEncode({
+        'id': 'alert-2',
+        'vehicleId': '22222222-2222-4222-8222-222222222222',
+        'source': 'ML_MODEL',
+        'severity': 'MEDIUM',
+        'title': 'Anomali ML',
+        'description': 'Score -0.35',
+        'isAcknowledged': false,
+      }),
+    );
+
+    expect(receivedAlerts.length, equals(2));
+    expect(receivedAlerts.first['id'], equals('alert-1'));
+    expect(receivedAlerts.last['source'], equals('ML_MODEL'));
+
+    await syncService.stopSync();
+    syncService.handleAnomalyAlertPayload({'id': 'alert-3'});
+    expect(receivedAlerts.length, equals(2));
+
+    syncService.dispose();
+  });
 }

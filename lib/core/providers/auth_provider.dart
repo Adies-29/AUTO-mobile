@@ -43,16 +43,19 @@ class AuthProvider extends ChangeNotifier {
   AuthProvider({
     ApiClient? apiClient,
     this.onLogoutCleanup,
+    this.onSessionExpiredNavigation,
   }) : _apiClient = apiClient ?? ApiClient();
 
   final ApiClient _apiClient;
   Future<void> Function()? onLogoutCleanup;
+  VoidCallback? onSessionExpiredNavigation;
 
   bool _isLoggedIn = false;
   bool _isRestoringSession = false;
   bool _isOfflineSession = false;
   AuthUser? _user;
   String? _errorMessage;
+  Future<void>? _inFlightUnauthorized;
   bool _disposed = false;
 
   bool get isLoggedIn => _isLoggedIn;
@@ -65,6 +68,38 @@ class AuthProvider extends ChangeNotifier {
 
   void attachLogoutCleanup(Future<void> Function() cleanup) {
     onLogoutCleanup = cleanup;
+  }
+
+  void attachSessionExpiredNavigation(VoidCallback? callback) {
+    onSessionExpiredNavigation = callback;
+  }
+
+  /// Idempotent handler for runtime 401 Unauthorized responses on protected endpoints.
+  Future<void> handleUnauthorized() {
+    if (_isRestoringSession || _disposed) {
+      return Future<void>.value();
+    }
+    if (!_isLoggedIn && _apiClient.accessToken == null) {
+      return Future<void>.value();
+    }
+    return _inFlightUnauthorized ??= _performUnauthorizedLogout().whenComplete(() {
+      _inFlightUnauthorized = null;
+    });
+  }
+
+  Future<void> _performUnauthorizedLogout() async {
+    try {
+      await onLogoutCleanup?.call();
+    } catch (_) {
+      // Always proceed clearing auth session cleanly
+    }
+    await _clearPersistedSession();
+    _isLoggedIn = false;
+    _isOfflineSession = false;
+    _user = null;
+    _errorMessage = 'Sesi telah berakhir, silakan masuk kembali.';
+    _notify();
+    onSessionExpiredNavigation?.call();
   }
 
   Future<void> restoreSession() async {
