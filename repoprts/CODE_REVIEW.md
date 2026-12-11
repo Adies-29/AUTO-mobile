@@ -100,7 +100,7 @@ Setiap hasil pemeriksaan harus dicatat menggunakan format berikut:
 ### File: [Nama File]
 
 **Current Condition:**
-Jelaskan kondisi kode saat ini.
+Jelaskan Skor kode saat ini.
 
 **Issues Found:**
 1. Jelaskan masalah pertama.

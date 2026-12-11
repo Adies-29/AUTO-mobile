@@ -13,6 +13,8 @@ import 'package:auto/features/shared/widgets/service_reminder.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'dart:math' as math;
+
 class HomeConnectedScreen extends StatefulWidget {
   final String carName;
   final bool isConnected;
@@ -69,7 +71,8 @@ class _HomeConnectedScreenState extends State<HomeConnectedScreen> {
     if (alert == null) return;
 
     final now = DateTime.now();
-    final withinCooldown = _lastSnackBarAt != null &&
+    final withinCooldown =
+        _lastSnackBarAt != null &&
         now.difference(_lastSnackBarAt!) < _snackBarDebounce;
     if (withinCooldown ||
         (alert.id.isNotEmpty && alert.id == _lastNotifiedAlertId)) {
@@ -89,6 +92,7 @@ class _HomeConnectedScreenState extends State<HomeConnectedScreen> {
             backgroundColor: alert.isCriticalOrHigh
                 ? AppColors.anomali
                 : const Color(0xFFB45309),
+            dismissDirection: DismissDirection.horizontal,
             content: Text(
               '${alert.severity}: ${alert.title}',
               style: const TextStyle(
@@ -136,8 +140,10 @@ class _HomeConnectedScreenState extends State<HomeConnectedScreen> {
 
     final unacknowledgedCount = diagnostics.unacknowledgedAlertsCount;
     final latestAlert =
-        diagnostics.latestUnacknowledgedAlert ?? diagnostics.latestRealtimeAlert;
-    final hasHealthAlert = (activeVehicle?.isWarningHealth ?? false) ||
+        diagnostics.latestUnacknowledgedAlert ??
+        diagnostics.latestRealtimeAlert;
+    final hasHealthAlert =
+        (activeVehicle?.isWarningHealth ?? false) ||
         (activeVehicle?.isCriticalHealth ?? false);
     final hasWarning =
         obd.hasCoolantWarning || hasHealthAlert || unacknowledgedCount > 0;
@@ -165,6 +171,7 @@ class _HomeConnectedScreenState extends State<HomeConnectedScreen> {
         : '--';
 
     return SingleChildScrollView(
+      clipBehavior: Clip.none,
       padding: const EdgeInsets.only(top: 16, bottom: 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -173,17 +180,7 @@ class _HomeConnectedScreenState extends State<HomeConnectedScreen> {
           const SizedBox(height: 16),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              _ConnectionStatusLabel(connected: widget.isConnected),
-              const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ObdSyncStatusBadge(),
-                  SizedBox(width: 8),
-                  ServiceReminderBell(),
-                ],
-              ),
-            ],
+            children: [const ObdSyncStatusBadge(), const ServiceReminderBell()],
           ),
           const SizedBox(height: 10),
           const _CarShowcase(),
@@ -195,8 +192,10 @@ class _HomeConnectedScreenState extends State<HomeConnectedScreen> {
             healthScore: activeVehicle?.healthScore,
             healthStatus: activeVehicle?.healthStatus,
             unacknowledgedAlertsCount: unacknowledgedCount,
+            alertSeverity: latestAlert?.severity,
             isRefreshingHealth: vehiclesProvider.isLoading,
-            onDetailTap: widget.onCarDetailTap ??
+            onDetailTap:
+                widget.onCarDetailTap ??
                 () {
                   Navigator.push(
                     context,
@@ -278,7 +277,8 @@ class _HomeConnectedScreenState extends State<HomeConnectedScreen> {
                   height: 46,
                   child: ElevatedButton.icon(
                     onPressed:
-                        widget.onDisconnectTap ?? () => _handleDisconnect(context),
+                        widget.onDisconnectTap ??
+                        () => _handleDisconnect(context),
                     icon: const Icon(Icons.link_off, size: 18),
                     label: const Text('Putuskan Koneksi'),
                     style: ElevatedButton.styleFrom(
@@ -305,36 +305,6 @@ class _HomeConnectedScreenState extends State<HomeConnectedScreen> {
   }
 }
 
-class _ConnectionStatusLabel extends StatelessWidget {
-  const _ConnectionStatusLabel({required this.connected});
-  final bool connected;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(left: 4),
-      child: Text.rich(
-        TextSpan(
-          children: [
-            TextSpan(
-              text: '• ',
-              style: TextStyle(
-                color: connected ? AppColors.success : AppColors.statusGrey,
-              ),
-            ),
-            TextSpan(text: connected ? 'Connected' : 'Not Connected'),
-          ],
-        ),
-        style: const TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.bold,
-          color: AppColors.black,
-        ),
-      ),
-    );
-  }
-}
-
 class _CarShowcase extends StatelessWidget {
   const _CarShowcase();
 
@@ -352,8 +322,11 @@ class _CarShowcase extends StatelessWidget {
               'assets/images/avanza.png',
               height: 160,
               fit: BoxFit.contain,
-              errorBuilder: (context, error, stackTrace) =>
-                  const Icon(Icons.directions_car, size: 100, color: Colors.grey),
+              errorBuilder: (context, error, stackTrace) => const Icon(
+                Icons.directions_car,
+                size: 100,
+                color: Colors.grey,
+              ),
             ),
           ),
         ],
@@ -370,6 +343,7 @@ class CarInfoCard extends StatelessWidget {
     this.healthScore,
     this.healthStatus,
     this.unacknowledgedAlertsCount = 0,
+    this.alertSeverity,
     this.isRefreshingHealth = false,
     this.onDetailTap,
     super.key,
@@ -381,15 +355,21 @@ class CarInfoCard extends StatelessWidget {
   final double? healthScore;
   final String? healthStatus;
   final int unacknowledgedAlertsCount;
+  final String? alertSeverity;
   final bool isRefreshingHealth;
   final VoidCallback? onDetailTap;
 
   @override
   Widget build(BuildContext context) {
-    final normalizedStatus = healthStatus?.toUpperCase() ?? 'NORMAL';
+    final normalizedStatus = _resolveHealthStatus(healthStatus, healthScore);
+    final normalizedAlertSeverity = alertSeverity?.trim().toUpperCase();
     final isCritical =
-        normalizedStatus == 'CRITICAL' || hasCoolantWarning;
-    final isWarning = normalizedStatus == 'WARNING' ||
+        normalizedStatus == 'CRITICAL' ||
+        hasCoolantWarning ||
+        normalizedAlertSeverity == 'CRITICAL';
+    final isWarning =
+        normalizedStatus == 'WARNING' ||
+        normalizedAlertSeverity == 'HIGH' ||
         (!isCritical && unacknowledgedAlertsCount > 0);
 
     return Container(
@@ -446,11 +426,13 @@ class CarInfoCard extends StatelessWidget {
                   isWarning: isWarning,
                   hasCoolantWarning: hasCoolantWarning,
                   unacknowledgedAlertsCount: unacknowledgedAlertsCount,
+                  alertSeverity: normalizedAlertSeverity,
                 ),
               ),
               const SizedBox(width: 8),
               GestureDetector(
-                onTap: onDetailTap ??
+                onTap:
+                    onDetailTap ??
                     () {
                       Navigator.push(
                         context,
@@ -493,22 +475,30 @@ class _HealthScoreBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final isCritical = status == 'CRITICAL';
     final isWarning = status == 'WARNING';
-    final bgColor = isCritical
-        ? AppColors.anomali.withValues(alpha: 0.14)
-        : isWarning
-            ? const Color(0xFFF59E0B).withValues(alpha: 0.14)
-            : AppColors.success.withValues(alpha: 0.14);
-    final fgColor = isCritical
+    final accentColor = isCritical
         ? AppColors.anomali
         : isWarning
-            ? const Color(0xFFB45309)
-            : AppColors.success;
+        ? const Color(0xFFB45309)
+        : AppColors.success;
+    final statusLabel = isCritical
+        ? 'Kritis'
+        : isWarning
+        ? 'Perhatian'
+        : 'Normal';
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: bgColor,
-        borderRadius: BorderRadius.circular(12),
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: accentColor.withValues(alpha: 0.22)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x14000000),
+            blurRadius: 8,
+            offset: Offset(0, 3),
+          ),
+        ],
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -519,18 +509,27 @@ class _HealthScoreBadge extends StatelessWidget {
               height: 10,
               child: CircularProgressIndicator(
                 strokeWidth: 1.5,
-                valueColor: AlwaysStoppedAnimation<Color>(fgColor),
+                valueColor: AlwaysStoppedAnimation<Color>(accentColor),
               ),
             ),
             const SizedBox(width: 4),
           ],
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              color: accentColor,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 6),
           Text(
-            'Skor ${score.toStringAsFixed(0)} • $status',
+            'Kondisi Mobil ${score.toStringAsFixed(0)}%',
             style: TextStyle(
               fontFamily: 'Manrope',
               fontSize: 10,
               fontWeight: FontWeight.w800,
-              color: fgColor,
+              color: AppColors.black,
             ),
           ),
         ],
@@ -546,6 +545,7 @@ class _StatusRow extends StatelessWidget {
     required this.isWarning,
     required this.hasCoolantWarning,
     required this.unacknowledgedAlertsCount,
+    required this.alertSeverity,
   });
 
   final bool hasWarning;
@@ -553,28 +553,35 @@ class _StatusRow extends StatelessWidget {
   final bool isWarning;
   final bool hasCoolantWarning;
   final int unacknowledgedAlertsCount;
+  final String? alertSeverity;
 
   @override
   Widget build(BuildContext context) {
     final iconColor = isCritical
         ? AppColors.anomali
         : (isWarning || hasWarning)
-            ? const Color(0xFFF59E0B)
-            : AppColors.success;
+        ? const Color(0xFFF59E0B)
+        : AppColors.success;
     final titleColor = isCritical
         ? AppColors.anomali
         : (isWarning || hasWarning)
-            ? const Color(0xFFB45309)
-            : AppColors.black;
+        ? const Color(0xFFB45309)
+        : AppColors.black;
 
     String title = 'Status normal';
     String subtitle = 'Telemetri OBD-II aktif membaca sensor';
     if (hasCoolantWarning) {
       title = 'Suhu Mesin Tinggi';
       subtitle = 'Periksa sistem pendingin segera';
+    } else if (alertSeverity == 'CRITICAL') {
+      title = 'Masalah Kritis Aktif';
+      subtitle = 'Severity CRITICAL perlu ditinjau';
+    } else if (alertSeverity == 'HIGH') {
+      title = 'Peringatan Tinggi Aktif';
+      subtitle = 'Severity HIGH perlu ditinjau';
     } else if (unacknowledgedAlertsCount > 0) {
       title = 'Peringatan Anomali Aktif ($unacknowledgedAlertsCount)';
-      subtitle = 'Ada alert real-time belum ditinjau';
+      subtitle = 'Ada peringatan real-time belum ditinjau';
     } else if (isCritical) {
       title = 'Kesehatan Mesin Kritis';
       subtitle = 'Segera periksa diagnostik & servis';
@@ -627,7 +634,21 @@ class _StatusRow extends StatelessWidget {
   }
 }
 
-class _RealtimeAnomalyBanner extends StatelessWidget {
+String _resolveHealthStatus(String? healthStatus, double? healthScore) {
+  final normalizedStatus = healthStatus?.trim().toUpperCase();
+  if (normalizedStatus == 'CRITICAL' || normalizedStatus == 'WARNING') {
+    return normalizedStatus!;
+  }
+
+  if (healthScore != null) {
+    if (healthScore < 70) return 'CRITICAL';
+    if (healthScore < 90) return 'WARNING';
+  }
+
+  return 'NORMAL';
+}
+
+class _RealtimeAnomalyBanner extends StatefulWidget {
   const _RealtimeAnomalyBanner({
     required this.alert,
     required this.coolantTempC,
@@ -641,96 +662,230 @@ class _RealtimeAnomalyBanner extends StatelessWidget {
   final VoidCallback onHistoryTap;
 
   @override
+  State<_RealtimeAnomalyBanner> createState() => _RealtimeAnomalyBannerState();
+}
+
+class _RealtimeAnomalyBannerState extends State<_RealtimeAnomalyBanner>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  bool get _isCritical =>
+      widget.alert?.isCriticalOrHigh ??
+      (widget.coolantTempC != null && widget.coolantTempC! >= 105);
+
+  Duration get _duration => _isCritical
+      ? const Duration(milliseconds: 1600)
+      : const Duration(milliseconds: 3200);
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(vsync: this, duration: _duration);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAnimation();
+  }
+
+  @override
+  void didUpdateWidget(covariant _RealtimeAnomalyBanner oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncAnimation();
+  }
+
+  void _syncAnimation() {
+    final reduceMotion = MediaQuery.of(context).disableAnimations;
+    if (reduceMotion) {
+      _controller.stop();
+      return;
+    }
+    // Ganti kecepatan saat level berubah (perhatian <-> kritis).
+    if (_controller.duration != _duration) {
+      _controller.duration = _duration;
+      _controller.repeat();
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final isCritical = alert?.isCriticalOrHigh ?? (coolantTempC != null && coolantTempC! >= 105);
-    final accentColor = isCritical ? AppColors.anomali : const Color(0xFFB45309);
-    final bgColor = isCritical
-        ? AppColors.anomali.withValues(alpha: 0.08)
-        : const Color(0xFFF59E0B).withValues(alpha: 0.10);
-    final borderColor = isCritical
-        ? AppColors.anomali.withValues(alpha: 0.35)
-        : const Color(0xFFF59E0B).withValues(alpha: 0.40);
+    final isCritical = _isCritical;
 
-    final title = alert != null
-        ? '[${alert!.severity}] ${alert!.title}'
-        : 'Peringatan Suhu Coolant (${coolantTempC?.toStringAsFixed(0) ?? '--'}°C)';
-    final desc = alert != null
-        ? alert!.description
-        : isOfflineSync
-            ? 'Suhu mesin melebihi ambang batas (sinkronisasi server tertunda).'
-            : 'Suhu mesin melewati ambang batas aman >= 105°C.';
+    // Teks putih di atas oranye terang kontrasnya rendah, jadi level
+    // "perhatian" memakai teks hitam dari palet.
+    final background = isCritical ? AppColors.anomali : AppColors.warning;
+    final foreground = isCritical ? AppColors.white : AppColors.primary;
 
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: bgColor,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: borderColor),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            isCritical
-                ? Icons.warning_amber_rounded
-                : Icons.notifications_active_outlined,
-            size: 20,
-            color: accentColor,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: 'Manrope',
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: accentColor,
+    final title = widget.alert != null
+        ? '[${widget.alert!.severity}] ${widget.alert!.title}'
+        : 'Suhu mesin tinggi (${widget.coolantTempC?.toStringAsFixed(0) ?? '--'}°C)';
+    final body =
+        widget.alert?.description ??
+        'Menepi dan matikan mesin. Jangan buka tutup radiator saat panas.';
+
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      button: true,
+      label: '${isCritical ? 'Kritis' : 'Perhatian'}. $title. $body',
+      child: Material(
+        color: background,
+        borderRadius: BorderRadius.circular(18),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: widget.onHistoryTap,
+          splashColor: foreground.withValues(alpha: 0.12),
+          highlightColor: foreground.withValues(alpha: 0.06),
+          child: Stack(
+            children: [
+              // Lapisan animasi di belakang teks.
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _PingPainter(
+                        progress: _controller,
+                        color: foreground,
+                        waves: isCritical ? 3 : 2,
+                        maxAlpha: isCritical ? 0.18 : 0.10,
+                      ),
+                    ),
                   ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  desc,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontFamily: 'Manrope',
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
-                    color: AppColors.secondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          TextButton(
-            onPressed: onHistoryTap,
-            style: TextButton.styleFrom(
-              foregroundColor: AppColors.blueAccent,
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              minimumSize: Size.zero,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            child: const Text(
-              'Riwayat →',
-              style: TextStyle(
-                fontFamily: 'Manrope',
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
               ),
-            ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: 'Manrope',
+                              fontSize: 15,
+                              height: 1.25,
+                              fontWeight: FontWeight.w800,
+                              color: foreground,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            body,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: 'Manrope',
+                              fontSize: 12,
+                              height: 1.4,
+                              fontWeight: FontWeight.w500,
+                              color: foreground,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        if (widget.isOfflineSync)
+                          Expanded(
+                            child: Text(
+                              'Belum tersinkron ke server',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontFamily: 'Manrope',
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: foreground,
+                              ),
+                            ),
+                          )
+                        else
+                          const Spacer(),
+                        TextButton(
+                          onPressed: widget.onHistoryTap,
+                          style: TextButton.styleFrom(
+                            foregroundColor: foreground,
+                            minimumSize: const Size(0, 44),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                          ),
+                          child: Text(
+                            'Lihat riwayat',
+                            style: TextStyle(
+                              fontFamily: 'Manrope',
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              decoration: TextDecoration.underline,
+                              decorationColor: foreground,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
+}
+
+/// Menggambar gelombang lingkaran yang membesar dari sisi kanan kartu
+/// lalu memudar, seperti ping radar.
+class _PingPainter extends CustomPainter {
+  _PingPainter({
+    required this.progress,
+    required this.color,
+    required this.waves,
+    required this.maxAlpha,
+  }) : super(repaint: progress);
+
+  final Animation<double> progress;
+  final Color color;
+  final int waves;
+  final double maxAlpha;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final origin = Offset(size.width * 0.92, size.height * 0.4);
+    final maxRadius = math.max(size.width * 0.8, size.height);
+
+    for (var i = 0; i < waves; i++) {
+      // Tiap gelombang digeser fasenya agar muncul bergantian.
+      final t = (progress.value + i / waves) % 1.0;
+      final radius = maxRadius * Curves.easeOut.transform(t);
+      final alpha = maxAlpha * (1 - t);
+      canvas.drawCircle(
+        origin,
+        radius,
+        Paint()..color = color.withValues(alpha: alpha),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _PingPainter old) =>
+      old.color != color || old.waves != waves || old.maxAlpha != maxAlpha;
 }
 
 class _TelemetryRowOne extends StatelessWidget {
@@ -887,7 +1042,10 @@ class _TelemetryValue extends StatelessWidget {
       return Text.rich(
         TextSpan(
           children: [
-            TextSpan(text: item.value, style: _big.copyWith(color: color)),
+            TextSpan(
+              text: item.value,
+              style: _big.copyWith(color: color),
+            ),
             WidgetSpan(
               alignment: PlaceholderAlignment.top,
               child: Padding(

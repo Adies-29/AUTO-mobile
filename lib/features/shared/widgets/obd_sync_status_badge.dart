@@ -4,7 +4,7 @@ import 'package:auto/core/theme/colors.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-/// Displays the real-time backend synchronization badge (Synced Live, Buffered, Backend Offline).
+/// Displays the current backend synchronization state as plain text.
 class ObdSyncStatusBadge extends StatelessWidget {
   const ObdSyncStatusBadge({super.key});
 
@@ -13,78 +13,49 @@ class ObdSyncStatusBadge extends StatelessWidget {
     final provider = context.watch<ObdConnectionProvider>();
 
     if (!provider.isConnected && provider.bufferedCount == 0) {
-      return const _BadgeChip(
+      return const _StatusText(
         label: 'OBD Disconnected',
-        color: AppColors.statusGrey,
-        icon: Icons.cloud_off_outlined,
+        dotColor: AppColors.statusGrey,
       );
     }
 
-    switch (provider.syncStatus) {
-      case BackendSyncStatus.syncedLive:
-        return const _BadgeChip(
-          label: 'Synced Live',
-          color: AppColors.success,
-          icon: Icons.cloud_done_outlined,
-        );
-      case BackendSyncStatus.offlineBuffered:
-        return _BadgeChip(
-          label: 'Buffered: ${provider.bufferedCount} logs',
-          color: const Color(0xFFF59E0B),
-          icon: Icons.cloud_upload_outlined,
-        );
-      case BackendSyncStatus.backendOffline:
-        return const _BadgeChip(
-          label: 'Backend Offline',
-          color: AppColors.anomali,
-          icon: Icons.cloud_off,
-        );
-      case BackendSyncStatus.idle:
-        return const _BadgeChip(
-          label: 'Connecting Sync...',
-          color: AppColors.blue,
-          icon: Icons.sync,
-        );
-    }
+    final label = provider.syncStatus == BackendSyncStatus.syncedLive
+        ? 'Connected Live'
+        : 'Connected Buffered';
+    return _StatusText(label: label, dotColor: AppColors.success);
   }
 }
 
-class _BadgeChip extends StatelessWidget {
-  const _BadgeChip({
-    required this.label,
-    required this.color,
-    required this.icon,
-  });
+class _StatusText extends StatelessWidget {
+  const _StatusText({required this.label, required this.dotColor});
 
   final String label;
-  final Color color;
-  final IconData icon;
+  final Color dotColor;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: color.withValues(alpha: 0.35)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 14, color: color),
-          const SizedBox(width: 5),
-          Text(
-            label,
-            style: TextStyle(
-              fontFamily: 'Manrope',
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: color,
-            ),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 6,
+          height: 6,
+          decoration: BoxDecoration(
+            color: dotColor,
+            shape: BoxShape.circle,
           ),
-        ],
-      ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          label,
+          style: const TextStyle(
+            fontFamily: 'Manrope',
+            fontSize: 12,
+            fontWeight: FontWeight.bold,
+            color: AppColors.black,
+          ),
+        ),
+      ],
     );
   }
 }

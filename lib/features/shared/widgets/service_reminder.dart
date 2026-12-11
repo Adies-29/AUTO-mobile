@@ -62,9 +62,9 @@ class _ServiceReminderBellState extends State<ServiceReminderBell>
     final auth = context.read<AuthProvider>();
     if (activeVehicle != null && auth.isLoggedIn && !auth.isOfflineSession) {
       unawaited(
-        context
-            .read<ReminderProvider>()
-            .fetchMaintenanceForVehicle(activeVehicle.id),
+        context.read<ReminderProvider>().fetchMaintenanceForVehicle(
+          activeVehicle.id,
+        ),
       );
     }
 
@@ -109,20 +109,27 @@ class _ServiceReminderBellState extends State<ServiceReminderBell>
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: badgeColor,
-                  shape: activeCount > 9
-                      ? BoxShape.rectangle
-                      : BoxShape.circle,
-                  borderRadius:
-                      activeCount > 9 ? BorderRadius.circular(8) : null,
+                  color: AppColors.white,
+                  shape: activeCount > 9 ? BoxShape.rectangle : BoxShape.circle,
+                  borderRadius: activeCount > 9
+                      ? BorderRadius.circular(8)
+                      : null,
+                  border: Border.all(color: badgeColor.withValues(alpha: 0.25)),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x14000000),
+                      blurRadius: 6,
+                      offset: Offset(0, 2),
+                    ),
+                  ],
                 ),
                 child: Text(
                   activeCount > 9 ? '9+' : '$activeCount',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: 'Manrope',
                     fontSize: 9,
                     fontWeight: FontWeight.w800,
-                    color: AppColors.white,
+                    color: badgeColor,
                   ),
                 ),
               ),
@@ -189,7 +196,7 @@ class ServiceReminderSheet extends StatelessWidget {
           ElevatedButton(
             onPressed: () => Navigator.pop(dialogContext, true),
             style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.success,
+              backgroundColor: AppColors.primary,
               foregroundColor: AppColors.white,
               elevation: 0,
             ),
@@ -208,7 +215,9 @@ class ServiceReminderSheet extends StatelessWidget {
     if (confirmed != true || !context.mounted) return;
 
     try {
-      await context.read<ReminderProvider>().markMaintenanceCompleted(record.id);
+      await context.read<ReminderProvider>().markMaintenanceCompleted(
+        record.id,
+      );
       if (!context.mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -262,18 +271,12 @@ class ServiceReminderSheet extends StatelessWidget {
           const SizedBox(height: 20),
           Row(
             children: [
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: 0.08),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.calendar_month_rounded,
-                  color: AppColors.primary,
-                  size: 26,
-                ),
+              const Icon(
+                Icons.calendar_month_rounded,
+                color: AppColors.primary,
+                size: 26,
               ),
+
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -311,7 +314,7 @@ class ServiceReminderSheet extends StatelessWidget {
                     fontFamily: 'Manrope',
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
-                    color: AppColors.blueAccent,
+                    color: AppColors.primary,
                   ),
                 ),
               ),
@@ -322,8 +325,18 @@ class ServiceReminderSheet extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
-                color: const Color(0xFFF59E0B).withValues(alpha: 0.14),
+                color: AppColors.white,
                 borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: const Color(0xFFF59E0B).withValues(alpha: 0.28),
+                ),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x14000000),
+                    blurRadius: 8,
+                    offset: Offset(0, 3),
+                  ),
+                ],
               ),
               child: const Row(
                 mainAxisSize: MainAxisSize.min,
@@ -331,7 +344,7 @@ class ServiceReminderSheet extends StatelessWidget {
                   Icon(
                     Icons.cloud_off_rounded,
                     size: 14,
-                    color: Color(0xFFB45309),
+                    color: AppColors.black,
                   ),
                   SizedBox(width: 6),
                   Text(
@@ -513,8 +526,18 @@ class ServiceReminderSheet extends StatelessWidget {
                     vertical: 6,
                   ),
                   decoration: BoxDecoration(
-                    color: AppColors.blue.withValues(alpha: 0.14),
+                    color: AppColors.white,
                     borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: AppColors.blue.withValues(alpha: 0.24),
+                    ),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x14000000),
+                        blurRadius: 8,
+                        offset: Offset(0, 3),
+                      ),
+                    ],
                   ),
                   child: Text(
                     badgeText,
@@ -522,7 +545,7 @@ class ServiceReminderSheet extends StatelessWidget {
                       fontFamily: 'Manrope',
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
-                      color: AppColors.blue,
+                      color: AppColors.black,
                     ),
                   ),
                 ),
@@ -620,10 +643,17 @@ class _MaintenanceTicketCard extends StatelessWidget {
       statusColor = AppColors.blue;
     }
 
-    final Color badgeBg = (statusColor == const Color(0xFFB45309)
-            ? const Color(0xFFF59E0B)
-            : statusColor)
-        .withValues(alpha: 0.14);
+    final useWhiteBadgeText =
+        record.status == MaintenanceStatus.pending || record.isCompleted;
+    final badgeBg = useWhiteBadgeText
+        ? statusColor
+        : (statusColor == const Color(0xFFB45309)
+                ? const Color(0xFFF59E0B)
+                : statusColor)
+            .withValues(alpha: 0.14);
+    final shadowColor = statusColor == const Color(0xFFB45309)
+        ? const Color(0xFFF59E0B)
+        : statusColor;
 
     return Container(
       width: double.infinity,
@@ -659,6 +689,13 @@ class _MaintenanceTicketCard extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: badgeBg,
                   borderRadius: BorderRadius.circular(12),
+                  boxShadow: [
+                    BoxShadow(
+                      color: shadowColor.withValues(alpha: 0.22),
+                      blurRadius: 8,
+                      offset: Offset(0, 3),
+                    ),
+                  ],
                 ),
                 child: Text(
                   record.status.wireValue,
@@ -666,7 +703,9 @@ class _MaintenanceTicketCard extends StatelessWidget {
                     fontFamily: 'Manrope',
                     fontSize: 10,
                     fontWeight: FontWeight.w800,
-                    color: statusColor,
+                    color: useWhiteBadgeText
+                        ? AppColors.white
+                        : statusColor,
                   ),
                 ),
               ),
@@ -696,10 +735,23 @@ class _MaintenanceTicketCard extends StatelessWidget {
                 ),
               ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
                 decoration: BoxDecoration(
-                  color: badgeBg,
+                  color: AppColors.white,
                   borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: statusColor.withValues(alpha: 0.24),
+                  ),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x14000000),
+                      blurRadius: 6,
+                      offset: Offset(0, 2),
+                    ),
+                  ],
                 ),
                 child: Text(
                   record.dueSummaryLabel(now),
@@ -707,7 +759,7 @@ class _MaintenanceTicketCard extends StatelessWidget {
                     fontFamily: 'Manrope',
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
-                    color: statusColor,
+                    color: AppColors.black,
                   ),
                 ),
               ),
@@ -728,33 +780,37 @@ class _MaintenanceTicketCard extends StatelessWidget {
           ],
           if (!record.isCompleted) ...[
             const SizedBox(height: 10),
-            Align(
-              alignment: Alignment.centerRight,
-              child: SizedBox(
-                height: 36,
-                child: FilledButton.tonalIcon(
-                  onPressed: canComplete ? onComplete : null,
-                  icon: isSubmitting
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.check_circle_outline, size: 16),
-                  label: const Text(
-                    'Selesaikan Servis',
-                    style: TextStyle(
-                      fontFamily: 'Manrope',
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
+            SizedBox(
+              width: double.infinity,
+              height: 44,
+              child: ElevatedButton.icon(
+                onPressed: canComplete ? onComplete : null,
+                icon: isSubmitting
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AppColors.white,
+                        ),
+                      )
+                    : null,
+                label: const Text(
+                  'Selesaikan Servis',
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
                   ),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.success.withValues(alpha: 0.14),
-                    foregroundColor: AppColors.success,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(18),
-                    ),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: AppColors.white,
+                  disabledBackgroundColor: AppColors.border,
+                  disabledForegroundColor: AppColors.secondary,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
                   ),
                 ),
               ),

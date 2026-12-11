@@ -105,7 +105,11 @@ class _GarasiState extends State<Garasi> {
         padding: const EdgeInsets.all(24),
         children: [
           const SizedBox(height: 80),
-          const Icon(Icons.cloud_off_rounded, size: 56, color: AppColors.anomali),
+          const Icon(
+            Icons.cloud_off_rounded,
+            size: 56,
+            color: AppColors.anomali,
+          ),
           const SizedBox(height: 14),
           const Text(
             'Gagal memuat data garasi',
@@ -144,7 +148,11 @@ class _GarasiState extends State<Garasi> {
         padding: const EdgeInsets.all(24),
         children: const [
           SizedBox(height: 90),
-          Icon(Icons.directions_car_outlined, size: 68, color: AppColors.secondary),
+          Icon(
+            Icons.directions_car_outlined,
+            size: 68,
+            color: AppColors.secondary,
+          ),
           SizedBox(height: 16),
           Text(
             'Belum ada kendaraan di garasi',
@@ -236,7 +244,7 @@ class _VehicleGarageCard extends StatelessWidget {
         color: AppColors.background,
         borderRadius: BorderRadius.circular(24),
         border: Border.all(
-          color: isActive ? AppColors.blue : AppColors.border,
+          color: isActive ? AppColors.primary : AppColors.border,
           width: isActive ? 1.8 : 1,
         ),
         boxShadow: [
@@ -303,15 +311,35 @@ class _VehicleGarageCard extends StatelessWidget {
                 Row(
                   children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
                       decoration: BoxDecoration(
-                        color: healthColor.withValues(alpha: 0.14),
+                        color: AppColors.white,
                         borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: healthColor.withValues(alpha: 0.22),
+                        ),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x14000000),
+                            blurRadius: 8,
+                            offset: Offset(0, 3),
+                          ),
+                        ],
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.favorite_rounded, size: 13, color: healthColor),
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: healthColor,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
                           const SizedBox(width: 5),
                           Text(
                             'Skor ${vehicle.healthScore.toStringAsFixed(0)} • ${vehicle.healthStatus}',
@@ -319,7 +347,7 @@ class _VehicleGarageCard extends StatelessWidget {
                               fontFamily: 'Manrope',
                               fontSize: 11,
                               fontWeight: FontWeight.w700,
-                              color: healthColor,
+                              color: AppColors.black,
                             ),
                           ),
                         ],
@@ -328,23 +356,21 @@ class _VehicleGarageCard extends StatelessWidget {
                     const Spacer(),
                     if (isActive)
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: AppColors.blue.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(14),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
                         ),
-                        child: const Row(
+
+                        child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.check_circle, size: 14, color: AppColors.blue),
-                            SizedBox(width: 4),
                             Text(
                               'Mobil Aktif',
                               style: TextStyle(
                                 fontFamily: 'Manrope',
-                                fontSize: 11,
+                                fontSize: 12,
                                 fontWeight: FontWeight.w800,
-                                color: AppColors.blue,
+                                color: AppColors.primary,
                               ),
                             ),
                           ],
@@ -354,8 +380,11 @@ class _VehicleGarageCard extends StatelessWidget {
                       TextButton(
                         onPressed: onSelectActive,
                         style: TextButton.styleFrom(
-                          foregroundColor: AppColors.blue,
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          foregroundColor: AppColors.secondary,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
                           minimumSize: Size.zero,
                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),

@@ -35,9 +35,7 @@ class DetailMobilScreen extends StatelessWidget {
           elevation: 0,
           title: const Text('Spesifikasi'),
         ),
-        body: const Center(
-          child: Text('Belum ada kendaraan aktif dipilih.'),
-        ),
+        body: const Center(child: Text('Belum ada kendaraan aktif dipilih.')),
       );
     }
 
@@ -45,8 +43,8 @@ class DetailMobilScreen extends StatelessWidget {
     final healthColor = resolved.isCriticalHealth
         ? AppColors.anomali
         : resolved.isWarningHealth
-            ? const Color(0xFFF59E0B)
-            : AppColors.success;
+        ? const Color(0xFFF59E0B)
+        : AppColors.success;
 
     return Scaffold(
       backgroundColor: AppColors.white,
@@ -70,7 +68,7 @@ class DetailMobilScreen extends StatelessWidget {
           ),
           IconButton(
             tooltip: 'Hapus Kendaraan',
-            icon: const Icon(Icons.delete_outline, color: AppColors.anomali),
+            icon: const Icon(Icons.delete_outline, color: AppColors.primary),
             onPressed: () => _confirmDelete(context, resolved),
           ),
         ],
@@ -94,9 +92,12 @@ class DetailMobilScreen extends StatelessWidget {
                 ),
                 if (isActive)
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
                     decoration: BoxDecoration(
-                      color: AppColors.blue.withValues(alpha: 0.14),
+                      color: AppColors.blue,
                       borderRadius: BorderRadius.circular(14),
                     ),
                     child: const Text(
@@ -105,7 +106,7 @@ class DetailMobilScreen extends StatelessWidget {
                         fontFamily: 'Manrope',
                         fontSize: 11,
                         fontWeight: FontWeight.w800,
-                        color: AppColors.blue,
+                        color: AppColors.white,
                       ),
                     ),
                   ),
@@ -139,13 +140,16 @@ class DetailMobilScreen extends StatelessWidget {
               children: [
                 _buildSummaryItem(
                   label: 'Kesehatan',
-                  value: '${resolved.healthScore.toStringAsFixed(0)}/100 (${resolved.healthStatus})',
+                  value:
+                      '${resolved.healthScore.toStringAsFixed(0)}/100 (${resolved.healthStatus})',
                   valueColor: healthColor,
                 ),
                 _buildSummaryItem(
                   label: 'OBD-II',
                   value: obd.isConnected && isActive ? 'Terhubung' : 'Siaga',
-                  valueColor: obd.isConnected && isActive ? AppColors.blue : AppColors.secondary,
+                  valueColor: obd.isConnected && isActive
+                      ? AppColors.blue
+                      : AppColors.secondary,
                 ),
                 _buildSummaryItem(
                   label: 'Odometer',
@@ -169,19 +173,27 @@ class DetailMobilScreen extends StatelessWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(child: _buildSpecItem('Merek / Model', resolved.displayName)),
-                Expanded(child: _buildSpecItem('Tahun', resolved.year.toString())),
+                Expanded(
+                  child: _buildSpecItem('Merek / Model', resolved.displayName),
+                ),
+                Expanded(
+                  child: _buildSpecItem('Tahun', resolved.year.toString()),
+                ),
               ],
             ),
             const SizedBox(height: 16),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(child: _buildSpecItem('Plat Nomor', resolved.licensePlate)),
+                Expanded(
+                  child: _buildSpecItem('Plat Nomor', resolved.licensePlate),
+                ),
                 Expanded(
                   child: _buildSpecItem(
                     'Kapasitas Mesin',
-                    resolved.engineCapacityCc != null ? '${resolved.engineCapacityCc} cc' : '-',
+                    resolved.engineCapacityCc != null
+                        ? '${resolved.engineCapacityCc} cc'
+                        : '-',
                   ),
                 ),
               ],
@@ -189,7 +201,9 @@ class DetailMobilScreen extends StatelessWidget {
             const SizedBox(height: 16),
             _buildSpecItem(
               'VIN / Nomor Rangka',
-              (resolved.vin != null && resolved.vin!.isNotEmpty) ? resolved.vin! : '-',
+              (resolved.vin != null && resolved.vin!.isNotEmpty)
+                  ? resolved.vin!
+                  : '-',
             ),
             const SizedBox(height: 12),
             _buildSpecItem('Vehicle UUID', resolved.id),
@@ -204,7 +218,9 @@ class DetailMobilScreen extends StatelessWidget {
                     if (!context.mounted) return;
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
-                        content: Text('${resolved.displayName} aktif untuk sesi OBD-II'),
+                        content: Text(
+                          '${resolved.displayName} aktif untuk sesi OBD-II',
+                        ),
                       ),
                     );
                   },
@@ -233,17 +249,15 @@ class DetailMobilScreen extends StatelessWidget {
                   Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (context) => HistoryScanScreen(vehicle: resolved),
+                      builder: (context) =>
+                          HistoryScanScreen(vehicle: resolved),
                     ),
                   );
                 },
                 icon: const Icon(Icons.history),
                 label: const Text(
                   'Cek History Scan & Alerts',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                  ),
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
                 ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.black,
@@ -262,12 +276,17 @@ class DetailMobilScreen extends StatelessWidget {
     );
   }
 
-  Future<void> _showEditDialog(BuildContext context, VehicleModel target) async {
+  Future<void> _showEditDialog(
+    BuildContext context,
+    VehicleModel target,
+  ) async {
     final plateCtrl = TextEditingController(text: target.licensePlate);
     final brandCtrl = TextEditingController(text: target.brand);
     final modelCtrl = TextEditingController(text: target.model);
     final yearCtrl = TextEditingController(text: target.year.toString());
-    final odoCtrl = TextEditingController(text: target.currentOdometerKm.toStringAsFixed(0));
+    final odoCtrl = TextEditingController(
+      text: target.currentOdometerKm.toStringAsFixed(0),
+    );
     final formKey = GlobalKey<FormState>();
 
     final saved = await showDialog<bool>(
@@ -283,17 +302,20 @@ class DetailMobilScreen extends StatelessWidget {
                 TextFormField(
                   controller: plateCtrl,
                   decoration: const InputDecoration(labelText: 'Plat Nomor'),
-                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null,
+                  validator: (v) =>
+                      (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null,
                 ),
                 TextFormField(
                   controller: brandCtrl,
                   decoration: const InputDecoration(labelText: 'Merek'),
-                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null,
+                  validator: (v) =>
+                      (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null,
                 ),
                 TextFormField(
                   controller: modelCtrl,
                   decoration: const InputDecoration(labelText: 'Model'),
-                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null,
+                  validator: (v) =>
+                      (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null,
                 ),
                 TextFormField(
                   controller: yearCtrl,
@@ -335,22 +357,21 @@ class DetailMobilScreen extends StatelessWidget {
     if (saved == true && context.mounted) {
       try {
         await context.read<VehiclesProvider>().updateVehicle(
-              target.id,
-              licensePlate: plateCtrl.text.trim(),
-              brand: brandCtrl.text.trim(),
-              model: modelCtrl.text.trim(),
-              year: int.parse(yearCtrl.text.trim()),
-              currentOdometerKm: double.tryParse(odoCtrl.text.trim()),
-            );
+          target.id,
+          licensePlate: plateCtrl.text.trim(),
+          brand: brandCtrl.text.trim(),
+          model: modelCtrl.text.trim(),
+          year: int.parse(yearCtrl.text.trim()),
+          currentOdometerKm: double.tryParse(odoCtrl.text.trim()),
+        );
         if (!context.mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Data kendaraan diperbarui')),
         );
       } catch (e) {
         if (!context.mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Gagal memperbarui: $e')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Gagal memperbarui: $e')));
       }
     }
 
@@ -407,7 +428,9 @@ class DetailMobilScreen extends StatelessWidget {
     bool alignEnd = false,
   }) {
     return Column(
-      crossAxisAlignment: alignEnd ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      crossAxisAlignment: alignEnd
+          ? CrossAxisAlignment.end
+          : CrossAxisAlignment.start,
       children: [
         Text(
           label,

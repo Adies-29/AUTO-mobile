@@ -80,9 +80,7 @@ class _HistoryScanScreenState extends State<HistoryScanScreen> {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text('Gagal menandai alert: $e')),
-        );
+        ..showSnackBar(SnackBar(content: Text('Gagal menandai alert: $e')));
     }
   }
 
@@ -97,7 +95,7 @@ class _HistoryScanScreenState extends State<HistoryScanScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.white,
-      appBar: MyAppBar(title: 'History Scan ($titleVehicle)'),
+      appBar: MyAppBar(title: 'History Scan $titleVehicle'),
       body: targetVehicle == null
           ? const Center(
               child: Padding(
@@ -413,12 +411,6 @@ class _AlertHistoryItem extends StatelessWidget {
     final ackColor = alert.isAcknowledged
         ? AppColors.success
         : (isCritical ? AppColors.anomali : const Color(0xFFB45309));
-    final ackBg = alert.isAcknowledged
-        ? AppColors.success.withValues(alpha: 0.14)
-        : (isCritical
-            ? AppColors.anomali.withValues(alpha: 0.14)
-            : const Color(0xFFF59E0B).withValues(alpha: 0.14));
-
     final borderColor = (!alert.isAcknowledged && isCritical)
         ? AppColors.anomali.withValues(alpha: 0.30)
         : AppColors.border;
@@ -449,17 +441,41 @@ class _AlertHistoryItem extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: ackBg,
+                  color: AppColors.white,
                   borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: ackColor.withValues(alpha: 0.22)),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x14000000),
+                      blurRadius: 6,
+                      offset: Offset(0, 2),
+                    ),
+                  ],
                 ),
-                child: Text(
-                  alert.isAcknowledged ? 'Sudah Ditinjau' : 'Belum Ditinjau',
-                  style: TextStyle(
-                    fontFamily: 'Manrope',
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: ackColor,
-                  ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 5,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: ackColor,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      alert.isAcknowledged
+                          ? 'Sudah Ditinjau'
+                          : 'Belum Ditinjau',
+                      style: const TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.black,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -528,8 +544,16 @@ class _AlertHistoryItem extends StatelessWidget {
                         vertical: 4,
                       ),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFF2F2F7),
+                        color: AppColors.white,
                         borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: AppColors.border),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x14000000),
+                            blurRadius: 5,
+                            offset: Offset(0, 2),
+                          ),
+                        ],
                       ),
                       child: Text(
                         chip,
@@ -551,30 +575,45 @@ class _AlertHistoryItem extends StatelessWidget {
               alignment: Alignment.centerRight,
               child: SizedBox(
                 height: 34,
-                child: OutlinedButton.icon(
+                child: ElevatedButton(
                   onPressed: isAcknowledging ? null : onAcknowledge,
-                  icon: isAcknowledging
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.check_rounded, size: 16),
-                  label: Text(
-                    isAcknowledging ? 'Menyimpan...' : 'Tandai Ditinjau',
-                    style: const TextStyle(
-                      fontFamily: 'Manrope',
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    disabledBackgroundColor: AppColors.primary.withValues(
+                      alpha: 0.7,
                     ),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.primary,
-                    side: const BorderSide(color: AppColors.primary),
+                    foregroundColor: Colors.white,
+                    disabledForegroundColor: Colors.white,
+                    elevation: 0,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(20),
                     ),
                     padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (isAcknowledging) ...[
+                        const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      Text(
+                        isAcknowledging ? 'Menyimpan...' : 'Tandai Ditinjau',
+                        style: const TextStyle(
+                          fontFamily: 'Manrope',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),

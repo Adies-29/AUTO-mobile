@@ -53,52 +53,75 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets('DiagnosticResultsScreen executes Mode 04 clear flow after confirmation dialog', (tester) async {
-    const vehicleId = '22222222-2222-4222-8222-222222222222';
-    final obdService = _FakeObdWifiService();
-    var resolvedDtc = false;
+  testWidgets(
+    'DiagnosticResultsScreen executes Mode 04 clear flow after confirmation dialog',
+    (tester) async {
+      const vehicleId = '22222222-2222-4222-8222-222222222222';
+      final obdService = _FakeObdWifiService();
+      var resolvedDtc = false;
 
-    final mockHttp = MockClient((request) async {
-      if (request.method == 'GET' && request.url.path == '/api/v1/vehicles') {
-        return http.Response(
-          jsonEncode([
-            {
-              'id': vehicleId,
-              'userId': 'user-1',
-              'licensePlate': 'B 1234 OBD',
-              'brand': 'Toyota',
-              'model': 'Avanza',
-              'year': 2022,
-              'currentOdometerKm': 12000,
-              'healthScore': 85,
-              'healthStatus': 'NORMAL',
-            },
-          ]),
-          200,
-          headers: {'content-type': 'application/json; charset=utf-8'},
-        );
-      }
-      if (request.method == 'POST' && request.url.path == '/api/v1/diagnostics/dtc/sync') {
-        final body = jsonDecode(request.body) as Map<String, dynamic>;
-        final codes = List<String>.from(body['codes'] as List);
-        if (codes.isEmpty) {
+      final mockHttp = MockClient((request) async {
+        if (request.method == 'GET' && request.url.path == '/api/v1/vehicles') {
+          return http.Response(
+            jsonEncode([
+              {
+                'id': vehicleId,
+                'userId': 'user-1',
+                'licensePlate': 'B 1234 OBD',
+                'brand': 'Toyota',
+                'model': 'Avanza',
+                'year': 2022,
+                'currentOdometerKm': 12000,
+                'healthScore': 85,
+                'healthStatus': 'NORMAL',
+              },
+            ]),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (request.method == 'POST' &&
+            request.url.path == '/api/v1/diagnostics/dtc/sync') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final codes = List<String>.from(body['codes'] as List);
+          if (codes.isEmpty) {
+            return http.Response(
+              jsonEncode({
+                'syncedCount': 0,
+                'newCodes': [],
+                'activeDtcs': [],
+                'healthScore': 100,
+                'healthStatus': 'NORMAL',
+              }),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
           return http.Response(
             jsonEncode({
-              'syncedCount': 0,
-              'newCodes': [],
-              'activeDtcs': [],
-              'healthScore': 100,
+              'syncedCount': 1,
+              'newCodes': ['P0300'],
+              'activeDtcs': [
+                {
+                  'id': 'dtc-1',
+                  'vehicleId': vehicleId,
+                  'code': 'P0300',
+                  'description': 'Misfire',
+                  'isResolved': false,
+                  'detectedAt': '2026-12-10T07:00:00.000Z',
+                },
+              ],
+              'healthScore': 85,
               'healthStatus': 'NORMAL',
             }),
             200,
             headers: {'content-type': 'application/json; charset=utf-8'},
           );
         }
-        return http.Response(
-          jsonEncode({
-            'syncedCount': 1,
-            'newCodes': ['P0300'],
-            'activeDtcs': [
+        if (request.method == 'GET' &&
+            request.url.path == '/api/v1/diagnostics/vehicles/$vehicleId/dtc') {
+          return http.Response(
+            jsonEncode([
               {
                 'id': 'dtc-1',
                 'vehicleId': vehicleId,
@@ -107,105 +130,97 @@ void main() {
                 'isResolved': false,
                 'detectedAt': '2026-12-10T07:00:00.000Z',
               },
-            ],
-            'healthScore': 85,
-            'healthStatus': 'NORMAL',
-          }),
-          200,
-          headers: {'content-type': 'application/json; charset=utf-8'},
-        );
-      }
-      if (request.method == 'GET' &&
-          request.url.path == '/api/v1/diagnostics/vehicles/$vehicleId/dtc') {
-        return http.Response(
-          jsonEncode([
-            {
+            ]),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (request.method == 'PATCH' &&
+            request.url.path == '/api/v1/diagnostics/dtc/dtc-1/resolve') {
+          resolvedDtc = true;
+          return http.Response(
+            jsonEncode({
               'id': 'dtc-1',
               'vehicleId': vehicleId,
               'code': 'P0300',
-              'description': 'Misfire',
-              'isResolved': false,
+              'isResolved': true,
               'detectedAt': '2026-12-10T07:00:00.000Z',
-            },
-          ]),
-          200,
-          headers: {'content-type': 'application/json; charset=utf-8'},
-        );
-      }
-      if (request.method == 'PATCH' &&
-          request.url.path == '/api/v1/diagnostics/dtc/dtc-1/resolve') {
-        resolvedDtc = true;
-        return http.Response(
-          jsonEncode({
-            'id': 'dtc-1',
-            'vehicleId': vehicleId,
-            'code': 'P0300',
-            'isResolved': true,
-            'detectedAt': '2026-12-10T07:00:00.000Z',
-            'resolvedAt': '2026-12-10T08:00:00.000Z',
-          }),
-          200,
-          headers: {'content-type': 'application/json; charset=utf-8'},
-        );
-      }
-      return http.Response('Not found', 404);
-    });
+              'resolvedAt': '2026-12-10T08:00:00.000Z',
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('Not found', 404);
+      });
 
-    final apiClient = ApiClient(httpClient: mockHttp, baseUrlProvider: () => 'http://localhost:3000');
-    final obd = ObdConnectionProvider(
-      obdWifiService: obdService,
-      telemetrySyncService: TelemetrySyncService(
+      final apiClient = ApiClient(
         httpClient: mockHttp,
-        socketFactory: (url, {accessToken}) => sio.io(
-          url,
-          sio.OptionBuilder().setTransports(['websocket']).disableAutoConnect().build(),
+        baseUrlProvider: () => 'http://localhost:3000',
+      );
+      final obd = ObdConnectionProvider(
+        obdWifiService: obdService,
+        telemetrySyncService: TelemetrySyncService(
+          httpClient: mockHttp,
+          socketFactory: (url, {accessToken}) => sio.io(
+            url,
+            sio.OptionBuilder()
+                .setTransports(['websocket'])
+                .disableAutoConnect()
+                .build(),
+          ),
         ),
-      ),
-    );
-    final vehicles = VehiclesProvider(apiClient: apiClient);
-    final diagnostics = DiagnosticsProvider(apiClient: apiClient);
-    final carStatus = CarStatusProvider();
+      );
+      final vehicles = VehiclesProvider(apiClient: apiClient);
+      final diagnostics = DiagnosticsProvider(apiClient: apiClient);
+      final carStatus = CarStatusProvider();
 
-    await vehicles.fetchVehicles();
-    await obd.connect(obdIp: '192.168.0.10', obdPort: 35000, bindWifiSocket: false);
+      await vehicles.fetchVehicles();
+      await obd.connect(
+        obdIp: '192.168.0.10',
+        obdPort: 35000,
+        bindWifiSocket: false,
+      );
 
-    await tester.pumpWidget(
-      MultiProvider(
-        providers: [
-          ChangeNotifierProvider.value(value: obd),
-          ChangeNotifierProvider.value(value: vehicles),
-          ChangeNotifierProvider.value(value: diagnostics),
-          ChangeNotifierProvider.value(value: carStatus),
-        ],
-        child: const MaterialApp(
-          home: DiagnosticResultsScreen(isTab: true),
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: obd),
+            ChangeNotifierProvider.value(value: vehicles),
+            ChangeNotifierProvider.value(value: diagnostics),
+            ChangeNotifierProvider.value(value: carStatus),
+          ],
+          child: const MaterialApp(home: DiagnosticResultsScreen(isTab: true)),
         ),
-      ),
-    );
-    await tester.pump();
+      );
+      await tester.pump();
 
-    await tester.tap(find.text('Scan DTC'));
-    await tester.pumpAndSettle();
+      await tester.tap(find.text('Scan DTC'));
+      await tester.pumpAndSettle();
 
-    expect(find.text('P0300'), findsOneWidget);
-    expect(find.text('Hapus DTC (Mode 04)'), findsOneWidget);
+      expect(find.text('P0300'), findsOneWidget);
+      expect(find.text('Hapus DTC (Mode 04)'), findsOneWidget);
 
-    await tester.tap(find.text('Hapus DTC (Mode 04)'));
-    await tester.pumpAndSettle();
-    expect(find.text('Hapus Kode DTC (Mode 04)?'), findsOneWidget);
+      await tester.tap(find.text('Hapus DTC (Mode 04)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Hapus Kode DTC (Mode 04)?'), findsOneWidget);
 
-    await tester.tap(find.text('Hapus DTC'));
-    await tester.pumpAndSettle();
+      await tester.tap(find.text('Hapus DTC'));
+      await tester.pumpAndSettle();
 
-    expect(obdService.clearCalled, isTrue);
-    expect(resolvedDtc, isTrue);
-    expect(find.text('Mesin Sehat — Tidak Ada\nKode Kerusakan'), findsOneWidget);
-    expect(find.text('Skor 100'), findsOneWidget);
-    expect(find.text('Hapus DTC (Mode 04)'), findsNothing);
+      expect(obdService.clearCalled, isTrue);
+      expect(resolvedDtc, isTrue);
+      expect(
+        find.text('Mesin Sehat — Tidak Ada\nKode Kerusakan'),
+        findsOneWidget,
+      );
+      expect(find.text('Skor 100'), findsOneWidget);
+      expect(find.text('Hapus DTC (Mode 04)'), findsNothing);
 
-    await obd.disconnect();
-    await tester.pumpWidget(const SizedBox.shrink());
-    obd.dispose();
-    apiClient.dispose();
-  });
+      await obd.disconnect();
+      await tester.pumpWidget(const SizedBox.shrink());
+      obd.dispose();
+      apiClient.dispose();
+    },
+  );
 }

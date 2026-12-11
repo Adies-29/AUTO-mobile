@@ -23,11 +23,18 @@ class _FakeTransport implements ObdTcpTransport {
   @override
   bool get isConnected => false;
   @override
-  Future<void> connect(String host, int port, {Duration timeout = const Duration(seconds: 5)}) async {}
+  Future<void> connect(
+    String host,
+    int port, {
+    Duration timeout = const Duration(seconds: 5),
+  }) async {}
   @override
   Future<void> disconnect() async {}
   @override
-  Future<String> sendCommand(String command, {Duration timeout = const Duration(milliseconds: 2000)}) async => '';
+  Future<String> sendCommand(
+    String command, {
+    Duration timeout = const Duration(milliseconds: 2000),
+  }) async => '';
 }
 
 void main() {
@@ -35,104 +42,113 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets('HomeConnectedScreen displays vehicle health badge, realtime anomaly banner, and debounces SnackBar', (tester) async {
-    const vehicleId = '22222222-2222-4222-8222-222222222222';
-    final mockHttp = MockClient((request) async {
-      if (request.url.path == '/api/v1/vehicles') {
-        return http.Response(
-          jsonEncode([
-            {
-              'id': vehicleId,
-              'userId': 'user-1',
-              'licensePlate': 'B 1234 OBD',
-              'brand': 'Toyota',
-              'model': 'Avanza',
-              'year': 2022,
-              'currentOdometerKm': 12000,
-              'healthScore': 75,
-              'healthStatus': 'WARNING',
-            },
-          ]),
-          200,
-        );
-      }
-      return http.Response('[]', 200);
-    });
+  testWidgets(
+    'HomeConnectedScreen displays vehicle health badge, realtime anomaly banner, and debounces SnackBar',
+    (tester) async {
+      const vehicleId = '22222222-2222-4222-8222-222222222222';
+      final mockHttp = MockClient((request) async {
+        if (request.url.path == '/api/v1/vehicles') {
+          return http.Response(
+            jsonEncode([
+              {
+                'id': vehicleId,
+                'userId': 'user-1',
+                'licensePlate': 'B 1234 OBD',
+                'brand': 'Toyota',
+                'model': 'Avanza',
+                'year': 2022,
+                'currentOdometerKm': 12000,
+                'healthScore': 85,
+                'healthStatus': 'NORMAL',
+              },
+            ]),
+            200,
+          );
+        }
+        return http.Response('[]', 200);
+      });
 
-    final apiClient = ApiClient(httpClient: mockHttp, baseUrlProvider: () => 'http://localhost:3000');
-    final obd = ObdConnectionProvider(
-      obdWifiService: ObdWifiService(transportFactory: (_) => _FakeTransport()),
-      telemetrySyncService: TelemetrySyncService(
+      final apiClient = ApiClient(
         httpClient: mockHttp,
-        socketFactory: (url, {accessToken}) => sio.io(
-          url,
-          sio.OptionBuilder().setTransports(['websocket']).disableAutoConnect().build(),
+        baseUrlProvider: () => 'http://localhost:3000',
+      );
+      final obd = ObdConnectionProvider(
+        obdWifiService: ObdWifiService(
+          transportFactory: (_) => _FakeTransport(),
         ),
-      ),
-    );
-    final vehicles = VehiclesProvider(apiClient: apiClient);
-    final diagnostics = DiagnosticsProvider(apiClient: apiClient);
-    final reminder = ReminderProvider(apiClient: apiClient);
-    final auth = AuthProvider(apiClient: apiClient);
-    final carStatus = CarStatusProvider();
-
-    await vehicles.fetchVehicles();
-    diagnostics.setActiveVehicleId(vehicleId);
-
-    await tester.pumpWidget(
-      MultiProvider(
-        providers: [
-          Provider.value(value: apiClient),
-          ChangeNotifierProvider.value(value: obd),
-          ChangeNotifierProvider.value(value: vehicles),
-          ChangeNotifierProvider.value(value: diagnostics),
-          ChangeNotifierProvider.value(value: reminder),
-          ChangeNotifierProvider.value(value: auth),
-          ChangeNotifierProvider.value(value: carStatus),
-        ],
-        child: const MaterialApp(
-          home: Scaffold(body: HomeConnectedScreen()),
+        telemetrySyncService: TelemetrySyncService(
+          httpClient: mockHttp,
+          socketFactory: (url, {accessToken}) => sio.io(
+            url,
+            sio.OptionBuilder()
+                .setTransports(['websocket'])
+                .disableAutoConnect()
+                .build(),
+          ),
         ),
-      ),
-    );
-    await tester.pump();
+      );
+      final vehicles = VehiclesProvider(apiClient: apiClient);
+      final diagnostics = DiagnosticsProvider(apiClient: apiClient);
+      final reminder = ReminderProvider(apiClient: apiClient);
+      final auth = AuthProvider(apiClient: apiClient);
+      final carStatus = CarStatusProvider();
 
-    expect(find.text('Toyota Avanza'), findsOneWidget);
-    expect(find.text('Skor 75 • WARNING'), findsOneWidget);
-    expect(find.text('Perlu Perhatian'), findsOneWidget);
+      await vehicles.fetchVehicles();
+      diagnostics.setActiveVehicleId(vehicleId);
 
-    // Emit 2 rapid real-time alerts -> banner appears, SnackBar shows once (debounced)
-    diagnostics.prependRealtimeAlert({
-      'id': 'alert-1',
-      'vehicleId': vehicleId,
-      'source': 'RULE_ENGINE',
-      'severity': 'CRITICAL',
-      'title': 'Overheating Mesin',
-      'description': 'Coolant 109°C',
-      'isAcknowledged': false,
-      'createdAt': '2026-12-10T08:00:00.000Z',
-    });
-    diagnostics.prependRealtimeAlert({
-      'id': 'alert-2',
-      'vehicleId': vehicleId,
-      'source': 'ML_MODEL',
-      'severity': 'HIGH',
-      'title': 'Anomali Sensor ML',
-      'description': 'Anomaly score -0.6',
-      'isAcknowledged': false,
-      'createdAt': '2026-12-10T08:00:02.000Z',
-    });
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            Provider.value(value: apiClient),
+            ChangeNotifierProvider.value(value: obd),
+            ChangeNotifierProvider.value(value: vehicles),
+            ChangeNotifierProvider.value(value: diagnostics),
+            ChangeNotifierProvider.value(value: reminder),
+            ChangeNotifierProvider.value(value: auth),
+            ChangeNotifierProvider.value(value: carStatus),
+          ],
+          child: const MaterialApp(home: Scaffold(body: HomeConnectedScreen())),
+        ),
+      );
+      await tester.pump();
 
-    await tester.pump();
-    await tester.pump();
+      expect(find.text('Toyota Avanza'), findsOneWidget);
+      expect(find.text('Kondisi 85% • Perhatian'), findsOneWidget);
+      expect(find.text('Perlu Perhatian'), findsOneWidget);
 
-    expect(find.text('Peringatan Anomali Aktif (2)'), findsOneWidget);
-    expect(find.text('[HIGH] Anomali Sensor ML'), findsOneWidget);
-    expect(find.text('CRITICAL: Overheating Mesin'), findsOneWidget);
-    expect(find.text('HIGH: Anomali Sensor ML'), findsNothing);
+      // Emit 2 rapid real-time alerts -> banner appears, SnackBar shows once (debounced)
+      diagnostics.prependRealtimeAlert({
+        'id': 'alert-1',
+        'vehicleId': vehicleId,
+        'source': 'RULE_ENGINE',
+        'severity': 'CRITICAL',
+        'title': 'Overheating Mesin',
+        'description': 'Coolant 109°C',
+        'isAcknowledged': false,
+        'createdAt': '2026-12-10T08:00:00.000Z',
+      });
+      diagnostics.prependRealtimeAlert({
+        'id': 'alert-2',
+        'vehicleId': vehicleId,
+        'source': 'ML_MODEL',
+        'severity': 'HIGH',
+        'title': 'Anomali Sensor ML',
+        'description': 'Anomaly score -0.6',
+        'isAcknowledged': false,
+        'createdAt': '2026-12-10T08:00:02.000Z',
+      });
 
-    await tester.pumpWidget(const SizedBox.shrink());
-    obd.dispose();
-    apiClient.dispose();
-  });
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Peringatan Tinggi Aktif'), findsOneWidget);
+      expect(find.text('[HIGH] Anomali Sensor ML'), findsOneWidget);
+      expect(find.text('CRITICAL: Overheating Mesin'), findsOneWidget);
+      expect(find.text('HIGH: Anomali Sensor ML'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      obd.dispose();
+      apiClient.dispose();
+    },
+  );
 }

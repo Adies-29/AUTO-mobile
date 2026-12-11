@@ -123,7 +123,7 @@ Catat masalah yang ditemukan selama proses refactoring tetapi belum diselesaikan
 4. Jika terjadi error setelah refactoring, dokumentasikan penyebab dan solusinya.
 5. Pertahankan riwayat perubahan sebelumnya.
 6. Jangan menghapus catatan refactoring yang sudah selesai.
-7. Perbarui status arsitektur berdasarkan kondisi project sebenarnya.
+7. Perbarui status arsitektur berdasarkan Skor project sebenarnya.
 
 ## 8. Final Summary
 

@@ -21,14 +21,11 @@ class DiagnosticResultsScreen extends StatefulWidget {
   final List<DtcModel>? dtcList;
   final bool isTab;
 
-  const DiagnosticResultsScreen({
-    super.key,
-    this.dtcList,
-    this.isTab = false,
-  });
+  const DiagnosticResultsScreen({super.key, this.dtcList, this.isTab = false});
 
   @override
-  State<DiagnosticResultsScreen> createState() => _DiagnosticResultsScreenState();
+  State<DiagnosticResultsScreen> createState() =>
+      _DiagnosticResultsScreenState();
 }
 
 class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
@@ -52,7 +49,8 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
     }
 
     final targetVehicleId =
-        vehiclesProvider.activeVehicle?.id ?? vehiclesProvider.selectedVehicleId;
+        vehiclesProvider.activeVehicle?.id ??
+        vehiclesProvider.selectedVehicleId;
     if (targetVehicleId == null || targetVehicleId.isEmpty) {
       final openGarage = await showDialog<bool>(
         context: context,
@@ -141,7 +139,8 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
     }
 
     final targetVehicleId =
-        vehiclesProvider.activeVehicle?.id ?? vehiclesProvider.selectedVehicleId;
+        vehiclesProvider.activeVehicle?.id ??
+        vehiclesProvider.selectedVehicleId;
     if (targetVehicleId == null || targetVehicleId.isEmpty) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -261,11 +260,13 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
     final bool showReadyPrompt =
         !diagnostics.hasCompletedScan && widget.dtcList == null;
 
-    final confirmed =
-        currentList.where((d) => d.status == 'Terkonfirmasi').toList();
+    final confirmed = currentList
+        .where((d) => d.status == 'Terkonfirmasi')
+        .toList();
     final pending = currentList.where((d) => d.status == 'Pending').toList();
-    final permanent =
-        currentList.where((d) => d.status == 'Permanent').toList();
+    final permanent = currentList
+        .where((d) => d.status == 'Permanent')
+        .toList();
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -305,7 +306,11 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
           Padding(
             padding: const EdgeInsets.only(right: 16.0),
             child: IconButton(
-              icon: const Icon(Icons.help_outline, color: Colors.black, size: 28),
+              icon: const Icon(
+                Icons.help_outline,
+                color: Colors.black,
+                size: 28,
+              ),
               onPressed: () {
                 Navigator.push(
                   context,
@@ -332,7 +337,10 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
               borderRadius: BorderRadius.circular(14),
               child: Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
                 decoration: BoxDecoration(
                   color: const Color(0xFFF2F2F7),
                   borderRadius: BorderRadius.circular(14),
@@ -368,8 +376,8 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
                           color: activeVehicle.isCriticalHealth
                               ? AppColors.anomali.withValues(alpha: 0.14)
                               : activeVehicle.isWarningHealth
-                                  ? const Color(0xFFF59E0B).withValues(alpha: 0.14)
-                                  : AppColors.success.withValues(alpha: 0.14),
+                              ? const Color(0xFFF59E0B).withValues(alpha: 0.14)
+                              : AppColors.success.withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
@@ -381,8 +389,8 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
                             color: activeVehicle.isCriticalHealth
                                 ? AppColors.anomali
                                 : activeVehicle.isWarningHealth
-                                    ? const Color(0xFFB45309)
-                                    : AppColors.success,
+                                ? const Color(0xFFB45309)
+                                : AppColors.success,
                           ),
                         ),
                       ),
@@ -401,25 +409,28 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
                   height: 116,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: (showReadyPrompt
-                            ? AppColors.blue
-                            : currentList.isEmpty
+                    color:
+                        (showReadyPrompt
+                                ? AppColors.blue
+                                : currentList.isEmpty
                                 ? AppColors.success
                                 : AppColors.anomali)
-                        .withValues(alpha: 0.15),
+                            .withValues(alpha: 0.15),
                   ),
                   child: Container(
                     margin: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: (showReadyPrompt
-                              ? AppColors.blue
-                              : currentList.isEmpty
+                      color:
+                          (showReadyPrompt
+                                  ? AppColors.blue
+                                  : currentList.isEmpty
                                   ? AppColors.success
                                   : AppColors.anomali)
-                          .withValues(alpha: 0.25),
+                              .withValues(alpha: 0.25),
                     ),
-                    child: (diagnostics.isScanning || diagnostics.isClearingDtcs)
+                    child:
+                        (diagnostics.isScanning || diagnostics.isClearingDtcs)
                         ? const Padding(
                             padding: EdgeInsets.all(22),
                             child: CircularProgressIndicator(strokeWidth: 3),
@@ -428,14 +439,14 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
                             showReadyPrompt
                                 ? Icons.qr_code_scanner_rounded
                                 : currentList.isEmpty
-                                    ? Icons.check
-                                    : Icons.warning_rounded,
+                                ? Icons.check
+                                : Icons.warning_rounded,
                             size: 46,
                             color: showReadyPrompt
                                 ? AppColors.blue
                                 : currentList.isEmpty
-                                    ? AppColors.success
-                                    : AppColors.anomali,
+                                ? AppColors.success
+                                : AppColors.anomali,
                           ),
                   ),
                 ),
@@ -444,12 +455,12 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
                   diagnostics.isClearingDtcs
                       ? 'Menghapus DTC ECU (Mode 04)...'
                       : diagnostics.isScanning
-                          ? 'Memindai ECU (Mode 03)...'
-                          : showReadyPrompt
-                              ? 'Siap Memindai ECU\nTekan Scan DTC di bawah'
-                              : showHealthyAfterScan || currentList.isEmpty
-                                  ? 'Mesin Sehat — Tidak Ada\nKode Kerusakan'
-                                  : '${currentList.length} Kode Kerusakan\nDitemukan',
+                      ? 'Memindai ECU (Mode 03)...'
+                      : showReadyPrompt
+                      ? 'Siap Memindai ECU\nTekan Scan DTC di bawah'
+                      : showHealthyAfterScan || currentList.isEmpty
+                      ? 'Mesin Sehat — Tidak Ada\nKode Kerusakan'
+                      : '${currentList.length} Kode Kerusakan\nDitemukan',
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     fontFamily: 'Manrope',
@@ -488,7 +499,9 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
                     children: [
                       if (confirmed.isNotEmpty)
                         ExpansionTile(
-                          title: Text('Terkonfirmasi DTC (${confirmed.length})'),
+                          title: Text(
+                            'Terkonfirmasi DTC (${confirmed.length})',
+                          ),
                           initiallyExpanded: true,
                           children: confirmed
                               .map((dtc) => _buildDtcCard(context, dtc))
@@ -524,7 +537,8 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
                       width: double.infinity,
                       height: AppSpacing.buttonHeight,
                       child: OutlinedButton.icon(
-                        onPressed: (diagnostics.isScanning ||
+                        onPressed:
+                            (diagnostics.isScanning ||
                                 diagnostics.isClearingDtcs)
                             ? null
                             : _confirmAndClearDtcs,
@@ -538,8 +552,9 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
                               : 'Hapus DTC (Mode 04)',
                         ),
                         style: OutlinedButton.styleFrom(
-                          backgroundColor:
-                              AppColors.anomali.withValues(alpha: 0.10),
+                          backgroundColor: AppColors.anomali.withValues(
+                            alpha: 0.10,
+                          ),
                           foregroundColor: AppColors.anomali,
                           side: const BorderSide(
                             color: AppColors.anomali,
@@ -561,13 +576,13 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
                   label: diagnostics.isScanning
                       ? 'Memindai...'
                       : diagnostics.hasCompletedScan
-                          ? 'Scan Ulang DTC'
-                          : 'Scan DTC',
+                      ? 'Scan Ulang DTC'
+                      : 'Scan DTC',
                   variant: AppButtonVariant.filled,
                   onPressed:
                       (diagnostics.isScanning || diagnostics.isClearingDtcs)
-                          ? null
-                          : _performRealDtcScan,
+                      ? null
+                      : _performRealDtcScan,
                 ),
               ],
             ),
