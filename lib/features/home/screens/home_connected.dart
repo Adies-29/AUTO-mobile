@@ -182,8 +182,8 @@ class _HomeConnectedScreenState extends State<HomeConnectedScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [const ObdSyncStatusBadge(), const ServiceReminderBell()],
           ),
-          const SizedBox(height: 10),
-          const _CarShowcase(),
+          const SizedBox(height: 4),
+          _CarShowcase(oilHealth: activeVehicle?.healthScore),
           const SizedBox(height: 10),
           CarInfoCard(
             carName: resolvedCarName,
@@ -305,31 +305,688 @@ class _HomeConnectedScreenState extends State<HomeConnectedScreen> {
   }
 }
 
-class _CarShowcase extends StatelessWidget {
-  const _CarShowcase();
+class _CarShowcase extends StatefulWidget {
+  const _CarShowcase({this.oilHealth});
+
+  /// 0-100. null = data belum tersedia.
+  final double? oilHealth;
+
+  @override
+  State<_CarShowcase> createState() => _CarShowcaseState();
+}
+
+class _CarShowcaseState extends State<_CarShowcase>
+    with TickerProviderStateMixin {
+  late final AnimationController _intro = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1000),
+  );
+  late final AnimationController _progress = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  );
+
+  // Tahapan masuk: podium -> mobil -> ring -> HUD.
+  late final Animation<double> _podiumFade = CurvedAnimation(
+    parent: _intro,
+    curve: const Interval(0.0, 0.45, curve: Curves.easeOut),
+  );
+  late final Animation<double> _carAnim = CurvedAnimation(
+    parent: _intro,
+    curve: const Interval(0.15, 0.65, curve: Curves.easeOutCubic),
+  );
+  late final Animation<double> _ringFade = CurvedAnimation(
+    parent: _intro,
+    curve: const Interval(0.30, 0.75, curve: Curves.easeOut),
+  );
+
+  /// Nilai yang dianimasikan (0-100). Dipakai ring DAN angka persentase,
+  /// jadi keduanya selalu sinkron dari satu sumber: widget.oilHealth.
+  late Animation<double> _value;
+
+  bool _didInit = false;
+  bool _reduceMotion = false;
+
+  double get _target => (widget.oilHealth ?? 0).clamp(0.0, 100.0).toDouble();
+
+  Animation<double> _buildValue(double from, double to) => Tween<double>(
+    begin: from,
+    end: to,
+  ).animate(CurvedAnimation(parent: _progress, curve: Curves.easeOutCubic));
+
+  @override
+  void initState() {
+    super.initState();
+    _value = _buildValue(0, _target);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_didInit) return;
+    _didInit = true;
+
+    _reduceMotion = MediaQuery.of(context).disableAnimations;
+    if (_reduceMotion) {
+      _intro.value = 1;
+      _value = AlwaysStoppedAnimation<double>(_target);
+      return;
+    }
+
+    _intro.forward();
+    // Ring baru terisi setelah podium dan mobil muncul.
+    Future.delayed(const Duration(milliseconds: 350), () {
+      if (mounted && !_progress.isAnimating && _progress.value == 0) {
+        _progress.forward();
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _CarShowcase oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.oilHealth == widget.oilHealth) return;
+
+    final current = _value.value;
+    if (_reduceMotion) {
+      _value = AlwaysStoppedAnimation<double>(_target);
+    } else {
+      // Interpolasi dari nilai yang sedang tampil, tanpa lompatan.
+      _value = _buildValue(current, _target);
+      _progress.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _intro.dispose();
+    _progress.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 185,
-      width: double.infinity,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Positioned(
-            bottom: 16,
-            child: Image.asset(
-              'assets/images/avanza.png',
-              height: 160,
-              fit: BoxFit.contain,
-              errorBuilder: (context, error, stackTrace) => const Icon(
-                Icons.directions_car,
-                size: 100,
-                color: Colors.grey,
+    final status = _OilStatus.of(widget.oilHealth);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth;
+        final h = (w * 0.70).clamp(250.0, 310.0).toDouble();
+        final g = _Geo.fromSize(Size(w, h));
+        final indicatorW = (w * 0.52).clamp(180.0, 240.0).toDouble();
+
+        return SizedBox(
+          width: w,
+          height: h,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              // 1. Podium (statis setelah fade-in).
+              Positioned.fill(
+                child: FadeTransition(
+                  opacity: _podiumFade,
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _PodiumPainter(statusColor: status.color),
+                    ),
+                  ),
+                ),
+              ),
+              // 2. Ring monitoring, setengah belakang.
+              Positioned.fill(
+                child: FadeTransition(
+                  opacity: _ringFade,
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _RingPainter(
+                        value: _value,
+                        color: status.color,
+                        front: false,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              // 3. Bayangan mobil.
+              Positioned.fill(
+                child: FadeTransition(
+                  opacity: _carAnim,
+                  child: RepaintBoundary(
+                    child: CustomPaint(painter: const _CarShadowPainter()),
+                  ),
+                ),
+              ),
+              // 4. Mobil: ban menyentuh permukaan podium.
+              Positioned(
+                left: (w - g.carW) / 2,
+                bottom: h - g.carBaseY,
+                width: g.carW,
+                child: AnimatedBuilder(
+                  animation: _carAnim,
+                  child: Image.asset(
+                    'assets/images/avanza.png',
+                    fit: BoxFit.contain,
+                    alignment: Alignment.bottomCenter,
+                    errorBuilder: (context, error, stackTrace) =>
+                        const SizedBox(
+                          height: 100,
+                          child: Icon(
+                            Icons.directions_car,
+                            size: 100,
+                            color: Colors.grey,
+                          ),
+                        ),
+                  ),
+                  builder: (context, child) => Opacity(
+                    opacity: _carAnim.value,
+                    child: Transform.translate(
+                      offset: Offset(0, (1 - _carAnim.value) * 14),
+                      child: child,
+                    ),
+                  ),
+                ),
+              ),
+              // 5. Ring monitoring, setengah depan + bibir podium.
+              Positioned.fill(
+                child: FadeTransition(
+                  opacity: _ringFade,
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _RingPainter(
+                        value: _value,
+                        color: status.color,
+                        front: true,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              // 6. Oil Health Indicator, menempel di bibir depan podium.
+              Positioned(
+                left: (w - indicatorW) / 2,
+                bottom: 4,
+                width: indicatorW,
+                height: 72,
+                child: _OilHealthModule(
+                  oilHealth: widget.oilHealth,
+                  value: _value,
+                  status: status,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Status & geometri
+// ---------------------------------------------------------------------------
+
+class _OilStatus {
+  const _OilStatus(this.color, this.label);
+  final Color color;
+  final String label;
+
+  factory _OilStatus.of(double? v) {
+    if (v == null) {
+      return const _OilStatus(AppColors.statusGrey, 'Belum tersedia');
+    }
+    if (v >= 80) return const _OilStatus(Color(0xFF32B56A), 'Baik');
+    if (v >= 50) return const _OilStatus(Color(0xFFE99A22), 'Perlu Perhatian');
+    if (v >= 25) return const _OilStatus(Color(0xFFE56B32), 'Kurang Baik');
+    return const _OilStatus(Color(0xFFE53935), 'Kritis');
+  }
+}
+
+/// Satu sumber geometri untuk semua lapisan, dihitung dari ukuran showcase.
+class _Geo {
+  const _Geo._(this.cx, this.cy, this.rx, this.ry, this.t);
+
+  factory _Geo.fromSize(Size s) {
+    final rx = s.width * 0.94 / 2; // lebar podium 94% showcase
+    final ry = rx * 0.30; // kompresi perspektif (elips)
+    final t = (s.width * 0.045).clamp(14.0, 22.0).toDouble(); // tebal podium
+    final cy = (s.height - 14) - t - ry;
+    return _Geo._(s.width / 2, cy, rx, ry, t);
+  }
+
+  final double cx, cy, rx, ry, t;
+
+  static const double ringInset = 9;
+
+  /// Permukaan atas podium.
+  Rect get top =>
+      Rect.fromCenter(center: Offset(cx, cy), width: rx * 2, height: ry * 2);
+
+  /// Lebar gambar mobil. Sesuaikan 0.80 bila mobil terasa kecil/besar.
+  double get carW => rx * 2 * 0.80;
+
+  /// Garis kontak ban. Naikkan/turunkan 0.24 bila asset punya ruang
+  /// transparan di bawah mobil.
+  double get carBaseY => cy + ry * 0.24;
+}
+
+// ---------------------------------------------------------------------------
+// Podium: ambient, bayangan, badan, permukaan, ring dalam
+// ---------------------------------------------------------------------------
+
+class _PodiumPainter extends CustomPainter {
+  const _PodiumPainter({required this.statusColor});
+  final Color statusColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final g = _Geo.fromSize(size);
+    final top = g.top;
+
+    // Cahaya ambient tipis dengan warna status.
+    final glow = Rect.fromCenter(
+      center: Offset(g.cx, g.cy - g.ry * 0.2),
+      width: g.rx * 2.3,
+      height: g.ry * 3.2,
+    );
+    canvas.drawOval(
+      glow,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            statusColor.withValues(alpha: 0.07),
+            statusColor.withValues(alpha: 0),
+          ],
+        ).createShader(glow),
+    );
+
+    // Bayangan jatuh di bawah podium.
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(g.cx, g.cy + g.t + 6),
+        width: g.rx * 2 * 0.98,
+        height: g.ry * 2 * 0.9,
+      ),
+      Paint()
+        ..color = const Color(0x29000000)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12),
+    );
+
+    // Badan podium (silinder): elips bawah + persegi + ...
+    final bottomOval = top.shift(Offset(0, g.t));
+    final side = Path.combine(
+      PathOperation.union,
+      Path()..addOval(bottomOval),
+      Path()..addRect(Rect.fromLTRB(top.left, g.cy, top.right, g.cy + g.t)),
+    );
+    canvas.drawPath(
+      side,
+      Paint()
+        ..shader =
+            const LinearGradient(
+              colors: [
+                Color(0xFFD5D8DB),
+                Color(0xFFF2F3F4),
+                Color(0xFFFFFFFF),
+                Color(0xFFE3E5E7),
+                Color(0xFFC7CACD),
+              ],
+              stops: [0.0, 0.18, 0.45, 0.8, 1.0],
+            ).createShader(
+              Rect.fromLTRB(top.left, g.cy, top.right, g.cy + g.t + g.ry),
+            ),
+    );
+    // Garis tipis di tepi bawah bagian depan.
+    canvas.drawArc(
+      bottomOval,
+      0,
+      math.pi,
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = const Color(0x1A000000),
+    );
+
+    // Permukaan atas: keramik putih matte.
+    canvas.drawOval(
+      top,
+      Paint()
+        ..shader = const RadialGradient(
+          center: Alignment(0, -0.35),
+          radius: 0.95,
+          colors: [Color(0xFFFFFFFF), Color(0xFFF4F5F6), Color(0xFFE8EAEC)],
+          stops: [0.0, 0.65, 1.0],
+        ).createShader(top),
+    );
+    // Bevel: terang di atas, abu tipis di bawah.
+    canvas.drawOval(
+      top.deflate(1),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFFFFFFFF), Color(0x66B0B5BA)],
+        ).createShader(top),
+    );
+
+    // Ring dalam (recessed) yang membingkai area ban.
+    final inner = Rect.fromCenter(
+      center: Offset(g.cx, g.cy + g.ry * 0.06),
+      width: g.rx * 2 * 0.70,
+      height: g.ry * 2 * 0.70,
+    );
+    canvas.drawOval(
+      inner,
+      Paint()
+        ..shader = const RadialGradient(
+          colors: [Color(0xFFFFFFFF), Color(0xFFF2F3F4)],
+        ).createShader(inner),
+    );
+    canvas.drawOval(
+      inner,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 8
+        ..color = const Color(0xFFEDEFF0),
+    );
+    canvas.drawArc(
+      inner.inflate(4),
+      math.pi,
+      math.pi,
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..color = const Color(0x1F000000),
+    );
+    canvas.drawArc(
+      inner.inflate(4),
+      0,
+      math.pi,
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..color = const Color(0xFFFFFFFF),
+    );
+    canvas.drawOval(
+      inner.deflate(4),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..shader = const SweepGradient(
+          colors: [
+            Color(0xFFC9CED2),
+            Color(0xFFFFFFFF),
+            Color(0xFFC9CED2),
+            Color(0xFFFFFFFF),
+            Color(0xFFC9CED2),
+          ],
+        ).createShader(inner),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _PodiumPainter old) =>
+      old.statusColor != statusColor;
+}
+
+// ---------------------------------------------------------------------------
+// Ring monitoring di tepi podium. Dua instance: belakang dan depan mobil.
+// Progres mulai dari kiri, searah jarum jam.
+// ---------------------------------------------------------------------------
+
+class _RingPainter extends CustomPainter {
+  _RingPainter({required this.value, required this.color, required this.front})
+    : super(repaint: value);
+
+  final Animation<double> value;
+  final Color color;
+  final bool front;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const pi = math.pi;
+    final g = _Geo.fromSize(size);
+    final rect = g.top.deflate(_Geo.ringInset);
+
+    // Sudut tak terbungkus: belakang = [pi, 2pi], depan = [2pi, 3pi].
+    final halfStart = front ? 2 * pi : pi;
+    final halfEnd = halfStart + pi;
+
+    // Jalur dasar abu-putih.
+    canvas.drawArc(
+      rect,
+      halfStart,
+      pi,
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4
+        ..strokeCap = StrokeCap.round
+        ..color = const Color(0xFFE4E6E8),
+    );
+
+    final v = value.value.clamp(0.0, 100.0);
+    final sweep = 2 * pi * v / 100;
+    final a = pi; // titik awal: kiri
+    final b = pi + sweep;
+    final s = math.max(a, halfStart);
+    final e = math.min(b, halfEnd);
+
+    if (e > s) {
+      // Glow tipis dan terkendali.
+      canvas.drawArc(
+        rect,
+        s,
+        e - s,
+        false,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 9
+          ..strokeCap = StrokeCap.butt
+          ..color = color.withValues(alpha: 0.22)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+      );
+      canvas.drawArc(
+        rect,
+        s,
+        e - s,
+        false,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 4
+          ..strokeCap = StrokeCap.round
+          ..color = color,
+      );
+    }
+
+    // Penanda ujung progres, digambar di setengah yang memuatnya.
+    if (sweep > 0.02 && (b <= 2 * pi) != front) {
+      final p = Offset(
+        rect.center.dx + rect.width / 2 * math.cos(b),
+        rect.center.dy + rect.height / 2 * math.sin(b),
+      );
+      canvas.drawCircle(p, 4.5, Paint()..color = const Color(0xFFFFFFFF));
+      canvas.drawCircle(
+        p,
+        4.5,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..color = color,
+      );
+    }
+
+    // Highlight bibir depan podium.
+    if (front) {
+      canvas.drawArc(
+        g.top,
+        0,
+        pi,
+        false,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.4
+          ..color = const Color(0xF2FFFFFF),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RingPainter old) =>
+      old.value != value || old.color != color || old.front != front;
+}
+
+// ---------------------------------------------------------------------------
+// Bayangan mobil di permukaan podium.
+// ---------------------------------------------------------------------------
+
+class _CarShadowPainter extends CustomPainter {
+  const _CarShadowPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final g = _Geo.fromSize(size);
+    final c = Offset(g.cx, g.carBaseY);
+
+    canvas.drawOval(
+      Rect.fromCenter(center: c, width: g.carW * 0.90, height: 20),
+      Paint()
+        ..color = const Color(0x38000000)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
+    );
+    canvas.drawOval(
+      Rect.fromCenter(center: c, width: g.carW * 0.72, height: 7),
+      Paint()
+        ..color = const Color(0x59000000)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _CarShadowPainter old) => false;
+}
+
+// ---------------------------------------------------------------------------
+// Modul Oil Health Indicator.
+// ---------------------------------------------------------------------------
+
+class _OilHealthModule extends StatelessWidget {
+  const _OilHealthModule({
+    required this.oilHealth,
+    required this.value,
+    required this.status,
+  });
+
+  final double? oilHealth;
+  final Animation<double> value;
+  final _OilStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasValue = oilHealth != null;
+
+    return Semantics(
+      container: true,
+      label: hasValue
+          ? 'Kesehatan oli, estimasi ${oilHealth!.round()} persen, ${status.label}'
+          : 'Kesehatan oli belum tersedia',
+      excludeSemantics: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(26),
+          border: Border.all(color: AppColors.border),
+          gradient: const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFFFFFFFF), Color(0xFFF7F8F8)],
+          ),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x1F000000),
+              blurRadius: 18,
+              offset: Offset(0, 8),
+            ),
+            BoxShadow(
+              color: Color(0x0F000000),
+              blurRadius: 3,
+              offset: Offset(0, 1),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: status.color.withValues(alpha: 0.12),
+              ),
+              child: Icon(
+                Icons.water_drop_rounded,
+                size: 20,
+                color: status.color,
               ),
             ),
-          ),
-        ],
+            const SizedBox(width: 10),
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Kesehatan Oli',
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.secondary,
+                      ),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        AnimatedBuilder(
+                          animation: value,
+                          builder: (context, _) => Text(
+                            hasValue ? '${value.value.round()}%' : '--',
+                            style: const TextStyle(
+                              fontFamily: 'Manrope',
+                              fontSize: 28,
+                              height: 1.1,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          status.label,
+                          style: TextStyle(
+                            fontFamily: 'Manrope',
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: status.color,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -480,12 +1137,6 @@ class _HealthScoreBadge extends StatelessWidget {
         : isWarning
         ? const Color(0xFFB45309)
         : AppColors.success;
-    final statusLabel = isCritical
-        ? 'Kritis'
-        : isWarning
-        ? 'Perhatian'
-        : 'Normal';
-
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(

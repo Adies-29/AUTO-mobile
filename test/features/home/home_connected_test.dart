@@ -111,10 +111,12 @@ void main() {
         ),
       );
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 1200));
 
       expect(find.text('Toyota Avanza'), findsOneWidget);
-      expect(find.text('Kondisi 85% • Perhatian'), findsOneWidget);
+      expect(find.text('Kondisi Mobil 85%'), findsOneWidget);
       expect(find.text('Perlu Perhatian'), findsOneWidget);
+      expect(find.text('Kesehatan Oli'), findsOneWidget);
 
       // Emit 2 rapid real-time alerts -> banner appears, SnackBar shows once (debounced)
       diagnostics.prependRealtimeAlert({
