@@ -47,26 +47,6 @@ class LoginScreen extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton.icon(
-                          onPressed: () => ObdConfigSheet.show(context),
-                          icon: const Icon(
-                            Icons.tune_rounded,
-                            size: 18,
-                            color: AppColors.statusGrey,
-                          ),
-                          label: const Text(
-                            'Server URL',
-                            style: TextStyle(
-                              fontFamily: 'Manrope',
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.statusGrey,
-                            ),
-                          ),
-                        ),
-                      ),
                       const SizedBox(height: 8),
                       const Center(child: AutoLogo()),
                       const SizedBox(height: 24),

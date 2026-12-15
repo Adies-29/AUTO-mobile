@@ -2,7 +2,6 @@ import 'package:auto/features/auth/widgets/auto_logo.dart';
 import 'package:auto/features/auth/widgets/register_form.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:auto/core/theme/spacing.dart';
-import 'package:auto/features/auth/widgets/auth_header.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -38,13 +37,6 @@ class RegisterScreen extends StatelessWidget {
                     children: [
                       const Center(child: AutoLogo()),
                       const SizedBox(height: 24),
-                      const AuthHeader(
-                        title: 'Daftar',
-                        subtitle: 'Buat akun baru',
-                        titleColor: AppColors.white,
-                        subtitleColor: AppColors.statusGrey,
-                      ),
-                      const SizedBox(height: 28),
                       const RegisterForm(),
                     ],
                   ),
