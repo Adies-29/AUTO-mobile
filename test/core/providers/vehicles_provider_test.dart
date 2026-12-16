@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:auto/core/network/api_client.dart';
 import 'package:auto/core/providers/vehicles_provider.dart';
@@ -126,6 +127,172 @@ void main() {
     for (final header in capturedAuthHeaders) {
       expect(header, equals('Bearer jwt-garage-token'));
     }
+    apiClient.dispose();
+  });
+
+  test('VehiclesProvider.identifyVehicleFromPhoto parses all 4 v3 statuses and filters Other - Non Target', () async {
+    var step = 0;
+    final mockHttp = MockClient((request) async {
+      expect(request.url.path, equals('/api/v1/vehicles/identify'));
+      expect(request.headers['Authorization'], equals('Bearer jwt-vision'));
+      step += 1;
+
+      if (step == 1) {
+        return http.Response(
+          jsonEncode({
+            'recognized': true,
+            'status': 'MATCHED',
+            'reason': null,
+            'modelVersion': '3.0.0-convnext_tiny-onnx-6cls-tta',
+            'inferenceMs': 362.4,
+            'detection': {
+              'confidence': 0.78,
+              'bbox': [42, 68, 590, 412],
+            },
+            'prediction': {
+              'label': 'Toyota - Avanza G',
+              'brand': 'Toyota',
+              'model': 'Avanza G',
+              'suggestedEngineCapacityCc': 1500,
+              'confidence': 0.9861,
+            },
+            'topCandidates': [
+              {
+                'label': 'Toyota - Avanza G',
+                'brand': 'Toyota',
+                'model': 'Avanza G',
+                'suggestedEngineCapacityCc': 1500,
+                'confidence': 0.9861,
+              },
+            ],
+          }),
+          200,
+        );
+      }
+
+      if (step == 2) {
+        return http.Response(
+          jsonEncode({
+            'recognized': false,
+            'status': 'UNSUPPORTED_VEHICLE',
+            'reason': null,
+            'modelVersion': '3.0.0-convnext_tiny-onnx-6cls-tta',
+            'inferenceMs': 240.0,
+            'detection': {'confidence': 0.81, 'bbox': [10, 10, 400, 300]},
+            'prediction': null,
+            'topCandidates': [
+              {
+                'label': 'Other - Non Target',
+                'brand': 'Other',
+                'model': 'Non Target',
+                'suggestedEngineCapacityCc': null,
+                'confidence': 0.92,
+              },
+            ],
+            'unsupportedConfidence': 0.92,
+          }),
+          200,
+        );
+      }
+
+      if (step == 3) {
+        return http.Response(
+          jsonEncode({
+            'recognized': false,
+            'status': 'LOW_CONFIDENCE',
+            'reason': null,
+            'modelVersion': '3.0.0-convnext_tiny-onnx-6cls-tta',
+            'inferenceMs': 280.1,
+            'detection': {'confidence': 0.65, 'bbox': [15, 20, 410, 310]},
+            'prediction': null,
+            'topCandidates': [
+              {
+                'label': 'Honda - Brio',
+                'brand': 'Honda',
+                'model': 'Brio',
+                'suggestedEngineCapacityCc': 1200,
+                'confidence': 0.67,
+              },
+              {
+                'label': 'Other - Non Target',
+                'brand': 'Other',
+                'model': 'Non Target',
+                'suggestedEngineCapacityCc': null,
+                'confidence': 0.21,
+              },
+              {
+                'label': 'Hyundai - Creta',
+                'brand': 'Hyundai',
+                'model': 'Creta',
+                'suggestedEngineCapacityCc': 1500,
+                'confidence': 0.09,
+              },
+            ],
+          }),
+          200,
+        );
+      }
+
+      return http.Response(
+        jsonEncode({
+          'recognized': false,
+          'status': 'NO_VEHICLE_DETECTED',
+          'reason': 'non_car_dominant',
+          'modelVersion': '3.0.0-convnext_tiny-onnx-6cls-tta',
+          'inferenceMs': 91.5,
+          'detection': null,
+          'prediction': null,
+          'topCandidates': [],
+        }),
+        200,
+      );
+    });
+
+    final apiClient = ApiClient(
+      httpClient: mockHttp,
+      baseUrlProvider: () => 'http://localhost:3000',
+    );
+    await apiClient.setAccessToken('jwt-vision', persist: false);
+
+    final provider = VehiclesProvider(apiClient: apiClient);
+
+    final matched = await provider.identifyVehicleFromPhoto(
+      bytes: Uint8List.fromList([1, 2, 3]),
+      filename: 'avanza.jpg',
+      mimeType: 'image/jpeg',
+    );
+    expect(matched.isMatched, isTrue);
+    expect(matched.prediction?.brand, equals('Toyota'));
+    expect(matched.prediction?.model, equals('Avanza G'));
+    expect(matched.prediction?.suggestedEngineCapacityCc, equals(1500));
+
+    final unsupported = await provider.identifyVehicleFromPhoto(
+      bytes: Uint8List.fromList([1, 2, 3]),
+      filename: 'fortuner.jpg',
+    );
+    expect(unsupported.isUnsupportedVehicle, isTrue);
+    expect(unsupported.recognized, isFalse);
+    expect(unsupported.prediction, isNull);
+    expect(unsupported.topCandidates, isEmpty);
+    expect(unsupported.unsupportedConfidence, equals(0.92));
+
+    final lowConf = await provider.identifyVehicleFromPhoto(
+      bytes: Uint8List.fromList([1, 2, 3]),
+      filename: 'brio.jpg',
+    );
+    expect(lowConf.isLowConfidence, isTrue);
+    expect(lowConf.prediction, isNull);
+    expect(lowConf.topCandidates.length, equals(2));
+    expect(lowConf.topCandidates.any((c) => c.label == 'Other - Non Target'), isFalse);
+
+    final noVehicle = await provider.identifyVehicleFromPhoto(
+      bytes: Uint8List.fromList([1, 2, 3]),
+      filename: 'cat.jpg',
+    );
+    expect(noVehicle.isNoVehicleDetected, isTrue);
+    expect(noVehicle.reason, equals('non_car_dominant'));
+    expect(noVehicle.topCandidates, isEmpty);
+
     apiClient.dispose();
   });
 }

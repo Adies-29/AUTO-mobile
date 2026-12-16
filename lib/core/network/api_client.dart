@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../obd/obd_connection_settings.dart';
@@ -146,6 +147,87 @@ class ApiClient {
     return _send(
       method: 'DELETE',
       path: path,
+    );
+  }
+
+  Future<dynamic> postMultipart(
+    String path, {
+    required String fieldName,
+    required List<int> bytes,
+    required String filename,
+    String? mimeType,
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
+    final baseUrl = await resolveBaseUrl();
+    final normalizedPath = path.startsWith('/') ? path : '/$path';
+    final uri = Uri.parse('$baseUrl$normalizedPath');
+
+    final request = http.MultipartRequest('POST', uri);
+    request.headers['Accept'] = 'application/json';
+    final token = _accessToken;
+    if (token != null && token.isNotEmpty) {
+      request.headers['Authorization'] = 'Bearer $token';
+    }
+
+    MediaType? contentType;
+    if (mimeType != null && mimeType.trim().isNotEmpty) {
+      try {
+        contentType = MediaType.parse(mimeType.trim());
+      } catch (_) {
+        contentType = null;
+      }
+    }
+
+    request.files.add(
+      http.MultipartFile.fromBytes(
+        fieldName,
+        bytes,
+        filename: filename,
+        contentType: contentType,
+      ),
+    );
+
+    http.Response response;
+    try {
+      final streamed = await _httpClient.send(request).timeout(timeout);
+      response = await http.Response.fromStream(streamed).timeout(timeout);
+    } on TimeoutException {
+      throw ApiException(
+        message:
+            'Koneksi ke $baseUrl timeout. Pastikan backend aktif dan atur Server URL (HP fisik: IP Wi-Fi komputer; Desktop/Web: http://localhost:3000).',
+        isNetworkError: true,
+      );
+    } on SocketException {
+      throw ApiException(
+        message:
+            'Server $baseUrl tidak terjangkau. Periksa koneksi jaringan atau ubah Server URL.',
+        isNetworkError: true,
+      );
+    } on http.ClientException {
+      throw ApiException(
+        message: 'Gagal menghubungi server backend ($baseUrl).',
+        isNetworkError: true,
+      );
+    }
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      if (response.bodyBytes.isEmpty) {
+        return null;
+      }
+      return jsonDecode(utf8.decode(response.bodyBytes));
+    }
+
+    if (response.statusCode == 401 && !_isExcludedAuthPath(normalizedPath)) {
+      try {
+        await onUnauthorized?.call();
+      } catch (_) {
+        // Always throw the structured ApiException even if cleanup throws
+      }
+    }
+
+    throw ApiException(
+      message: _extractErrorMessage(response),
+      statusCode: response.statusCode,
     );
   }
 
