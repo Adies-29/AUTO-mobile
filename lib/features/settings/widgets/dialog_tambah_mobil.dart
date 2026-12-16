@@ -1356,6 +1356,7 @@ class _ScanFotoTabState extends State<_ScanFotoTab>
 
   Widget _buildLowConfidenceState(VehicleIdentificationResult result) {
     final candidates = result.topCandidates;
+    final hasCandidates = candidates.isNotEmpty;
 
     return Column(
       children: [
@@ -1379,18 +1380,20 @@ class _ScanFotoTabState extends State<_ScanFotoTab>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Row(
+                      Row(
                         children: [
-                          Icon(
+                          const Icon(
                             Icons.warning_amber_rounded,
                             color: AppColors.warning,
                             size: 22,
                           ),
-                          SizedBox(width: 8),
+                          const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              'Keyakinan AI Rendah (< 80%)',
-                              style: TextStyle(
+                              hasCandidates
+                                  ? 'Keyakinan AI Rendah (< 80%)'
+                                  : 'Jenis Mobil Belum Dipastikan',
+                              style: const TextStyle(
                                 fontFamily: 'Manrope',
                                 fontSize: 15,
                                 fontWeight: FontWeight.bold,
@@ -1401,16 +1404,18 @@ class _ScanFotoTabState extends State<_ScanFotoTab>
                         ],
                       ),
                       const SizedBox(height: 8),
-                      const Text(
-                        'Pilih salah satu kandidat terdekat di bawah ini untuk mengisi form otomatis, atau foto ulang agar lebih jelas:',
-                        style: TextStyle(
+                      Text(
+                        hasCandidates
+                            ? 'Pilih salah satu kandidat terdekat di bawah ini untuk mengisi form otomatis, atau foto ulang agar lebih jelas:'
+                            : 'Jenis mobil belum dapat dikenali secara pasti. Mungkin belum termasuk 5 model pendukung atau sudut foto kurang jelas.',
+                        style: const TextStyle(
                           fontFamily: 'Manrope',
                           fontSize: 13,
                           color: AppColors.secondary,
                           height: 1.5,
                         ),
                       ),
-                      if (candidates.isNotEmpty) ...[
+                      if (hasCandidates) ...[
                         const SizedBox(height: 12),
                         ...candidates.map(
                           (candidate) => Padding(
@@ -1507,17 +1512,29 @@ class _ScanFotoTabState extends State<_ScanFotoTab>
             AppSpacing.screenPadding,
           ),
           child: Column(
-            children: [
-              _primaryButton(
-                label: 'Isi Data Manual',
-                onPressed: widget.onSwitchToManual,
-              ),
-              const SizedBox(height: 10),
-              _outlinedButton(
-                label: 'Foto Ulang',
-                onPressed: _resetToInitial,
-              ),
-            ],
+            children: hasCandidates
+                ? [
+                    _primaryButton(
+                      label: 'Isi Manual',
+                      onPressed: widget.onSwitchToManual,
+                    ),
+                    const SizedBox(height: 10),
+                    _outlinedButton(
+                      label: 'Foto Ulang',
+                      onPressed: _resetToInitial,
+                    ),
+                  ]
+                : [
+                    _primaryButton(
+                      label: 'Foto Ulang',
+                      onPressed: _resetToInitial,
+                    ),
+                    const SizedBox(height: 10),
+                    _outlinedButton(
+                      label: 'Isi Manual',
+                      onPressed: widget.onSwitchToManual,
+                    ),
+                  ],
           ),
         ),
       ],
