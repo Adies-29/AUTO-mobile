@@ -10,12 +10,16 @@ import 'package:auto/features/liveData/screens/live_data_screen.dart';
 import 'package:auto/features/settings/screens/settings_screen.dart';
 import 'package:auto/features/shared/widgets/app_splash_loading.dart';
 import 'package:auto/features/shared/widgets/bottom_nav_bar.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter/services.dart';
 
+import 'firebase_options.dart';
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   runApp(const MainApp());
 }

@@ -7,6 +7,7 @@ import 'package:auto/core/theme/spacing.dart';
 import 'package:auto/features/auth/screens/login_screen.dart';
 import 'package:auto/features/auth/screens/register_screen.dart';
 import 'package:auto/features/shared/widgets/obd_config_sheet.dart';
+import 'package:auto/services/auth_service.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -71,7 +72,9 @@ class DashboardTopBar extends StatelessWidget {
   }
 
   Future<void> _showAuthMenu(BuildContext context, AuthProvider auth) async {
-    if (auth.isLoggedIn) {
+    final authService = context.read<AuthService>();
+    final firebaseUser = authService.currentUser;
+    if (auth.isLoggedIn || firebaseUser != null) {
       final user = auth.user;
       final activeVehicle = context.read<VehiclesProvider>().activeVehicle;
 
@@ -115,7 +118,9 @@ class DashboardTopBar extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            user?.name ?? 'Pengguna AUTO',
+                            firebaseUser?.displayName ??
+                                user?.name ??
+                                'Pengguna AUTO',
                             style: const TextStyle(
                               fontFamily: 'Manrope',
                               fontSize: 15,
@@ -124,7 +129,7 @@ class DashboardTopBar extends StatelessWidget {
                             ),
                           ),
                           Text(
-                            user?.email ?? '-',
+                            firebaseUser?.email ?? user?.email ?? '-',
                             style: const TextStyle(
                               fontFamily: 'Manrope',
                               fontSize: 12,
@@ -135,7 +140,10 @@ class DashboardTopBar extends StatelessWidget {
                       ),
                     ),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
                       decoration: BoxDecoration(
                         color: auth.isOfflineSession
                             ? Colors.orange.withValues(alpha: 0.15)
@@ -145,12 +153,14 @@ class DashboardTopBar extends StatelessWidget {
                       child: Text(
                         auth.isOfflineSession
                             ? 'OFFLINE'
-                            : (user?.role ?? 'DRIVER'),
+                            : (user?.role ?? 'GOOGLE'),
                         style: TextStyle(
                           fontFamily: 'Manrope',
                           fontSize: 10,
                           fontWeight: FontWeight.w800,
-                          color: auth.isOfflineSession ? Colors.orange[800] : AppColors.blue,
+                          color: auth.isOfflineSession
+                              ? Colors.orange[800]
+                              : AppColors.blue,
                         ),
                       ),
                     ),
@@ -192,23 +202,38 @@ class DashboardTopBar extends StatelessWidget {
                           ),
                           actions: [
                             TextButton(
-                              onPressed: () => Navigator.pop(dialogContext, false),
+                              onPressed: () =>
+                                  Navigator.pop(dialogContext, false),
                               child: const Text('Batal'),
                             ),
                             TextButton(
-                              onPressed: () => Navigator.pop(dialogContext, true),
+                              onPressed: () =>
+                                  Navigator.pop(dialogContext, true),
                               child: const Text('Keluar'),
                             ),
                           ],
                         ),
                       );
                       if (confirmed == true && context.mounted) {
-                        await context.read<AuthProvider>().logout();
-                        if (!context.mounted) return;
-                        Navigator.of(context).popUntil((route) => route.isFirst);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Kamu sudah keluar')),
-                        );
+                        try {
+                          await auth.logout();
+                          await authService.signOut();
+                          if (!context.mounted) return;
+                          Navigator.of(context)
+                              .popUntil((route) => route.isFirst);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Kamu sudah keluar')),
+                          );
+                        } catch (error) {
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context)
+                            ..hideCurrentSnackBar()
+                            ..showSnackBar(
+                              SnackBar(
+                                content: Text('Gagal keluar dari akun: $error'),
+                              ),
+                            );
+                        }
                       }
                     },
                     icon: const Icon(Icons.logout, size: 18),
@@ -276,7 +301,9 @@ class DashboardTopBar extends StatelessWidget {
                         Navigator.pop(sheetContext);
                         Navigator.push(
                           context,
-                          MaterialPageRoute(builder: (_) => const LoginScreen()),
+                          MaterialPageRoute(
+                            builder: (_) => const LoginScreen(),
+                          ),
                         );
                       },
                     ),
@@ -287,7 +314,9 @@ class DashboardTopBar extends StatelessWidget {
                         Navigator.pop(sheetContext);
                         Navigator.push(
                           context,
-                          MaterialPageRoute(builder: (_) => const RegisterScreen()),
+                          MaterialPageRoute(
+                            builder: (_) => const RegisterScreen(),
+                          ),
                         );
                       },
                     ),

@@ -3,7 +3,6 @@ import 'package:auto/core/theme/spacing.dart';
 import 'package:auto/features/auth/widgets/auth_header.dart';
 import 'package:auto/features/auth/widgets/auto_logo.dart';
 import 'package:auto/features/auth/widgets/login_form.dart';
-import 'package:auto/features/shared/widgets/obd_config_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 

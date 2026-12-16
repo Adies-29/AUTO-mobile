@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:auto/core/providers/auth_provider.dart';
 import 'package:auto/core/providers/vehicles_provider.dart';
+import 'package:auto/services/auth_service.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:auto/core/theme/spacing.dart';
 import 'package:auto/features/auth/screens/register_screen.dart';
@@ -86,12 +87,31 @@ class _LoginFormState extends State<LoginForm> {
       );
   }
 
-  void _showGoogleInfo() {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(content: Text('Google Sign-In belum tersedia')),
-      );
+  Future<void> _signInWithGoogle() async {
+    if (_isLoading) return;
+
+    setState(() {
+      _isLoading = true;
+      _errorBanner = null;
+    });
+
+    try {
+      final credential = await context.read<AuthService>().signInWithGoogle();
+      if (!mounted || credential == null) return;
+
+      if (Navigator.canPop(context)) {
+        Navigator.pop(context, true);
+      }
+    } catch (error) {
+      if (!mounted) return;
+      final message = 'Login Google gagal: $error';
+      setState(() => _errorBanner = message);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
   }
 
   void _goToRegister() {
@@ -152,7 +172,7 @@ class _LoginFormState extends State<LoginForm> {
             ),
             const SizedBox(height: 14),
           ],
-          GoogleSignInButton(onPressed: _isLoading ? null : _showGoogleInfo),
+          GoogleSignInButton(onPressed: _isLoading ? null : _signInWithGoogle),
           const SizedBox(height: 20),
           Row(
             children: [

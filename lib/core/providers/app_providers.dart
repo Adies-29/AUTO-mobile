@@ -11,12 +11,14 @@ import 'diagnostics_provider.dart';
 import 'obd_connection_provider.dart';
 import 'reminder_provider.dart';
 import 'vehicles_provider.dart';
+import '../../services/auth_service.dart';
 
 /// Builds the shared Provider dependency graph cleanly without circular lifetimes.
 List<SingleChildWidget> buildAppProviders({
   GlobalKey<NavigatorState>? navigatorKey,
 }) {
   return [
+    ChangeNotifierProvider<AuthService>(create: (_) => AuthService()),
     Provider<ApiClient>(
       create: (_) => ApiClient(),
       dispose: (_, client) => client.dispose(),
@@ -99,7 +101,8 @@ List<SingleChildWidget> buildAppProviders({
         obdProvider.attachUserRoleProvider(() => authProvider.user?.role);
         obdProvider.attachAnomalyAlertHandler((alertJson) {
           final added = diagnosticsProvider.prependRealtimeAlert(alertJson);
-          final vehicleId = alertJson['vehicleId']?.toString() ??
+          final vehicleId =
+              alertJson['vehicleId']?.toString() ??
               vehiclesProvider.activeVehicle?.id ??
               '';
           if (added && vehicleId.isNotEmpty) {
