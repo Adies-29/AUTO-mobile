@@ -301,6 +301,8 @@ void main() {
     expect(find.text('Keyakinan AI Rendah (< 80%)'), findsOneWidget);
     expect(find.text('Honda - Brio'), findsOneWidget);
     expect(find.text('Hyundai - Creta'), findsOneWidget);
+    expect(find.widgetWithText(ElevatedButton, 'Isi Manual'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, 'Foto Ulang'), findsOneWidget);
 
     await tester.ensureVisible(find.text('Honda - Brio'));
     await tester.pumpAndSettle();
@@ -313,6 +315,65 @@ void main() {
         .map((field) => field.controller?.text)
         .toList();
     expect(controllers, containsAll(<String>['Honda', 'Brio', '1200']));
+
+    apiClient.dispose();
+  });
+
+  testWidgets('Foto Mobil tab hides candidate chips when LOW_CONFIDENCE returns empty topCandidates (dead-zone)',
+      (tester) async {
+    final mockHttp = MockClient((request) async {
+      return http.Response(
+        jsonEncode({
+          'recognized': false,
+          'status': 'LOW_CONFIDENCE',
+          'reason': 'ambiguous_or_unsupported',
+          'modelVersion': '3.0.0-convnext_tiny-onnx-6cls-tta',
+          'inferenceMs': 210.0,
+          'detection': {'confidence': 0.72, 'bbox': [10, 10, 300, 220]},
+          'prediction': null,
+          'topCandidates': [],
+        }),
+        200,
+      );
+    });
+
+    final apiClient = ApiClient(
+      httpClient: mockHttp,
+      baseUrlProvider: () => 'http://localhost:3000',
+    );
+    await apiClient.setAccessToken('jwt-token', persist: false);
+
+    await tester.pumpWidget(
+      _wrapDialog(
+        apiClient: apiClient,
+        picker: (_) async => PickedVehiclePhoto(
+          bytes: _validPngBytes,
+          filename: 'ambiguous.png',
+          mimeType: 'image/png',
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Foto Mobil'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Ambil Foto (Kamera)'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Jenis Mobil Belum Dipastikan'), findsOneWidget);
+    expect(
+      find.text(
+        'Jenis mobil belum dapat dikenali secara pasti. Mungkin belum termasuk 5 model pendukung atau sudut foto kurang jelas.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Saran kapasitas:'), findsNothing);
+    expect(find.widgetWithText(ElevatedButton, 'Foto Ulang'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, 'Isi Manual'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Isi Manual'));
+    await tester.pumpAndSettle();
+    expect(find.text('Simpan Data'), findsOneWidget);
 
     apiClient.dispose();
   });
