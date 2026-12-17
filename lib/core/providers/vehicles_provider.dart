@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/vehicle_identification_model.dart';
 import '../models/vehicle_model.dart';
 import '../network/api_client.dart';
 
@@ -17,6 +18,7 @@ class VehiclesProvider extends ChangeNotifier {
   String? _selectedVehicleId;
   bool _isLoading = false;
   bool _isSubmitting = false;
+  bool _isIdentifying = false;
   String? _errorMessage;
   bool _disposed = false;
 
@@ -24,6 +26,7 @@ class VehiclesProvider extends ChangeNotifier {
   String? get selectedVehicleId => _selectedVehicleId;
   bool get isLoading => _isLoading;
   bool get isSubmitting => _isSubmitting;
+  bool get isIdentifying => _isIdentifying;
   String? get errorMessage => _errorMessage;
 
   VehicleModel? get activeVehicle {
@@ -103,6 +106,48 @@ class VehiclesProvider extends ChangeNotifier {
       return updated;
     } catch (_) {
       return null;
+    }
+  }
+
+  Future<VehicleIdentificationResult> identifyVehicleFromPhoto({
+    required Uint8List bytes,
+    required String filename,
+    String? mimeType,
+  }) async {
+    if (bytes.isEmpty) {
+      throw const ApiException(
+        message: 'File foto kosong. Silakan pilih atau ambil foto ulang.',
+        statusCode: 400,
+      );
+    }
+
+    _isIdentifying = true;
+    _errorMessage = null;
+    _notify();
+
+    try {
+      final response = await _apiClient.postMultipart(
+        '/api/v1/vehicles/identify',
+        fieldName: 'image',
+        bytes: bytes,
+        filename: filename,
+        mimeType: mimeType,
+      );
+
+      if (response is! Map<String, dynamic>) {
+        throw const ApiException(
+          message: 'Respons identifikasi kendaraan tidak valid.',
+        );
+      }
+
+      return VehicleIdentificationResult.fromJson(response);
+    } on ApiException catch (e) {
+      _errorMessage = e.message;
+      _notify();
+      rethrow;
+    } finally {
+      _isIdentifying = false;
+      _notify();
     }
   }
 

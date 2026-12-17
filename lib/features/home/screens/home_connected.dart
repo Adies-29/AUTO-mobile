@@ -14,6 +14,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'dart:math' as math;
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 
 class HomeConnectedScreen extends StatefulWidget {
   final String carName;
@@ -411,7 +414,7 @@ class _CarShowcaseState extends State<_CarShowcase>
     return LayoutBuilder(
       builder: (context, constraints) {
         final w = constraints.maxWidth;
-        final h = (w * 0.70).clamp(250.0, 310.0).toDouble();
+        final h = (w * 0.55 + 50).clamp(190.0, 270.0).toDouble();
         final g = _Geo.fromSize(Size(w, h));
         final indicatorW = (w * 0.52).clamp(180.0, 240.0).toDouble();
 
@@ -1317,62 +1320,164 @@ class _RealtimeAnomalyBanner extends StatefulWidget {
 }
 
 class _RealtimeAnomalyBannerState extends State<_RealtimeAnomalyBanner>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
+    with TickerProviderStateMixin {
+  static const Duration _autoCollapse = Duration(seconds: 5);
+  static const Duration _criticalReminder = Duration(seconds: 45);
 
-  bool get _isCritical =>
-      widget.alert?.isCriticalOrHigh ??
-      (widget.coolantTempC != null && widget.coolantTempC! >= 105);
+  late final AnimationController _ping;
+  late final AnimationController _expand = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 280),
+    value: 1, // mulai dalam keadaan terbuka
+  );
+  late final AnimationController _countdown = AnimationController(
+    vsync: this,
+    duration: _autoCollapse,
+  );
+  late final Animation<double> _expandCurve = CurvedAnimation(
+    parent: _expand,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInCubic,
+  );
 
-  Duration get _duration => _isCritical
+  Timer? _reminder;
+  bool _expanded = true;
+  bool _auto = true; // true = hitung mundur menutup sedang berjalan
+  bool _reduceMotion = false;
+
+  // ---- Penentu level & identitas alert -----------------------------------
+
+  static bool _criticalOf(_RealtimeAnomalyBanner w) =>
+      w.alert?.isCriticalOrHigh ??
+      (w.coolantTempC != null && w.coolantTempC! >= 105);
+
+  static String _keyOf(_RealtimeAnomalyBanner w) {
+    final a = w.alert;
+    if (a == null) return 'coolant';
+    return a.id.isNotEmpty ? a.id : a.title;
+  }
+
+  bool get _isCritical => _criticalOf(widget);
+
+  Duration get _pingDuration => _isCritical
       ? const Duration(milliseconds: 1600)
       : const Duration(milliseconds: 3200);
+
+  // ---- Lifecycle ---------------------------------------------------------
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(vsync: this, duration: _duration);
+    _ping = AnimationController(vsync: this, duration: _pingDuration);
+
+    _countdown.addStatusListener((status) {
+      // Selesai menghitung mundur -> tutup, kecuali sudah dibatalkan.
+      if (status == AnimationStatus.dismissed && _auto && _expanded) {
+        _collapse();
+      }
+    });
+
+    _countdown.reverse(from: 1.0);
+    if (_isCritical) HapticFeedback.mediumImpact();
+    _syncReminder();
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _syncAnimation();
+    _reduceMotion = MediaQuery.of(context).disableAnimations;
+    _expand.duration = _reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 280);
+    _syncPing();
   }
 
   @override
   void didUpdateWidget(covariant _RealtimeAnomalyBanner oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _syncAnimation();
-  }
 
-  void _syncAnimation() {
-    final reduceMotion = MediaQuery.of(context).disableAnimations;
-    if (reduceMotion) {
-      _controller.stop();
-      return;
+    final wasCritical = _criticalOf(oldWidget);
+    final nowCritical = _isCritical;
+    final keyChanged = _keyOf(oldWidget) != _keyOf(widget);
+
+    // Muncul lagi hanya untuk alert BARU atau eskalasi ke kritis,
+    // bukan di setiap update telemetri.
+    if (keyChanged || (nowCritical && !wasCritical)) {
+      _showAuto(haptic: nowCritical);
     }
-    // Ganti kecepatan saat level berubah (perhatian <-> kritis).
-    if (_controller.duration != _duration) {
-      _controller.duration = _duration;
-      _controller.repeat();
-    } else if (!_controller.isAnimating) {
-      _controller.repeat();
+    if (nowCritical != wasCritical) {
+      _syncPing();
+      _syncReminder();
     }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _reminder?.cancel();
+    _ping.dispose();
+    _expand.dispose();
+    _countdown.dispose();
     super.dispose();
   }
+
+  // ---- Aksi buka / tutup -------------------------------------------------
+
+  /// Buka lalu tutup otomatis setelah 5 detik.
+  void _showAuto({bool haptic = false}) {
+    if (haptic) HapticFeedback.mediumImpact();
+    setState(() {
+      _expanded = true;
+      _auto = true;
+    });
+    _expand.forward();
+    _countdown.reverse(from: 1.0);
+  }
+
+  void _collapse() {
+    _auto = false;
+    _countdown.stop();
+    setState(() => _expanded = false);
+    _expand.reverse();
+  }
+
+  /// Dibuka manual oleh user: tidak menutup sendiri.
+  void _pinOpen() {
+    _auto = false;
+    _countdown.stop();
+    setState(() => _expanded = true);
+    _expand.forward();
+  }
+
+  void _toggle() => _expanded ? _collapse() : _pinOpen();
+
+  void _syncReminder() {
+    _reminder?.cancel();
+    _reminder = null;
+    if (!_isCritical) return;
+    _reminder = Timer.periodic(_criticalReminder, (_) {
+      if (mounted && !_expanded) _showAuto(haptic: true);
+    });
+  }
+
+  void _syncPing() {
+    if (_reduceMotion) {
+      _ping.stop();
+      return;
+    }
+    if (_ping.duration != _pingDuration) {
+      _ping.duration = _pingDuration;
+      _ping.repeat();
+    } else if (!_ping.isAnimating) {
+      _ping.repeat();
+    }
+  }
+
+  // ---- UI ----------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
     final isCritical = _isCritical;
 
-    // Teks putih di atas oranye terang kontrasnya rendah, jadi level
-    // "perhatian" memakai teks hitam dari palet.
     final background = isCritical ? AppColors.anomali : AppColors.warning;
     final foreground = isCritical ? AppColors.white : AppColors.primary;
 
@@ -1383,49 +1488,116 @@ class _RealtimeAnomalyBannerState extends State<_RealtimeAnomalyBanner>
         widget.alert?.description ??
         'Menepi dan matikan mesin. Jangan buka tutup radiator saat panas.';
 
+    final details = Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Text(
+              body,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 12,
+                height: 1.4,
+                fontWeight: FontWeight.w500,
+                color: foreground,
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              if (widget.isOfflineSync)
+                Expanded(
+                  child: Text(
+                    'Belum tersinkron ke server',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'Manrope',
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: foreground,
+                    ),
+                  ),
+                )
+              else
+                const Spacer(),
+              TextButton(
+                onPressed: widget.onHistoryTap,
+                style: TextButton.styleFrom(
+                  foregroundColor: foreground,
+                  minimumSize: const Size(0, 44),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+                child: Text(
+                  'Lihat riwayat',
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    decoration: TextDecoration.underline,
+                    decorationColor: foreground,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+
     return Semantics(
       container: true,
       liveRegion: true,
-      button: true,
       label: '${isCritical ? 'Kritis' : 'Perhatian'}. $title. $body',
       child: Material(
         color: background,
         borderRadius: BorderRadius.circular(18),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: widget.onHistoryTap,
-          splashColor: foreground.withValues(alpha: 0.12),
-          highlightColor: foreground.withValues(alpha: 0.06),
-          child: Stack(
-            children: [
-              // Lapisan animasi di belakang teks.
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: RepaintBoundary(
-                    child: CustomPaint(
-                      painter: _PingPainter(
-                        progress: _controller,
-                        color: foreground,
-                        waves: isCritical ? 3 : 2,
-                        maxAlpha: isCritical ? 0.18 : 0.10,
-                      ),
+        child: Stack(
+          children: [
+            // Ping tetap jalan saat tertutup: penanda bahwa masalah masih aktif.
+            Positioned.fill(
+              child: IgnorePointer(
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                    painter: _PingPainter(
+                      progress: _ping,
+                      color: foreground,
+                      waves: isCritical ? 3 : 2,
+                      maxAlpha: isCritical ? 0.18 : 0.10,
                     ),
                   ),
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
+            ),
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Baris judul: selalu terlihat, tap = buka/tutup.
+                InkWell(
+                  onTap: _toggle,
+                  splashColor: foreground.withValues(alpha: 0.12),
+                  highlightColor: foreground.withValues(alpha: 0.06),
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      14,
+                      10,
+                      _expanded ? 6 : 14,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
                             title,
-                            maxLines: 2,
+                            maxLines: _expanded ? 2 : 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontFamily: 'Manrope',
@@ -1435,66 +1607,66 @@ class _RealtimeAnomalyBannerState extends State<_RealtimeAnomalyBanner>
                               color: foreground,
                             ),
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            body,
-                            maxLines: 3,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontFamily: 'Manrope',
-                              fontSize: 12,
-                              height: 1.4,
-                              fontWeight: FontWeight.w500,
-                              color: foreground,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        if (widget.isOfflineSync)
-                          Expanded(
-                            child: Text(
-                              'Belum tersinkron ke server',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontFamily: 'Manrope',
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w600,
-                                color: foreground,
-                              ),
-                            ),
-                          )
-                        else
-                          const Spacer(),
-                        TextButton(
-                          onPressed: widget.onHistoryTap,
-                          style: TextButton.styleFrom(
-                            foregroundColor: foreground,
-                            minimumSize: const Size(0, 44),
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                          ),
-                          child: Text(
-                            'Lihat riwayat',
-                            style: TextStyle(
-                              fontFamily: 'Manrope',
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                              decoration: TextDecoration.underline,
-                              decorationColor: foreground,
-                            ),
+                        ),
+                        const SizedBox(width: 8),
+                        AnimatedRotation(
+                          turns: _expanded ? 0.5 : 0,
+                          duration: _reduceMotion
+                              ? Duration.zero
+                              : const Duration(milliseconds: 220),
+                          child: Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            size: 26,
+                            color: foreground,
                           ),
                         ),
                       ],
                     ),
-                  ],
+                  ),
                 ),
+                // Isi: dilipat habis saat tertutup (tidak bisa disentuh).
+                AnimatedBuilder(
+                  animation: _expand,
+                  child: details,
+                  builder: (context, child) {
+                    if (_expand.value == 0) return const SizedBox.shrink();
+                    return ClipRect(
+                      child: SizeTransition(
+                        sizeFactor: _expandCurve,
+                        axisAlignment: -1,
+                        child: FadeTransition(
+                          opacity: _expandCurve,
+                          child: child,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+            // Garis hitung mundur penutupan otomatis (hanya saat mode auto).
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 3,
+              child: AnimatedBuilder(
+                animation: _countdown,
+                builder: (context, _) {
+                  if (!_auto || !_expanded) return const SizedBox.shrink();
+                  return Align(
+                    alignment: Alignment.centerLeft,
+                    child: FractionallySizedBox(
+                      widthFactor: _countdown.value.clamp(0.0, 1.0),
+                      child: ColoredBox(
+                        color: foreground.withValues(alpha: 0.35),
+                      ),
+                    ),
+                  );
+                },
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

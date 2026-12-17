@@ -21,10 +21,7 @@ class MyApp extends StatelessWidget {
         title: 'AUTO Mobile',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.theme,
-        home: const LoadingOverlay(
-          isLoading: false,
-          child: MyAppScreen(),
-        ),
+        home: const LoadingOverlay(isLoading: false, child: MyAppScreen()),
       ),
     );
   }
@@ -50,10 +47,7 @@ class _MyAppScreenState extends State<MyAppScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: IndexedStack(
-        index: currentIndex,
-        children: pages,
-      ),
+      body: IndexedStack(index: currentIndex, children: pages),
       bottomNavigationBar: Padding(
         padding: const EdgeInsets.only(left: 16, right: 16, bottom: 16),
         child: Container(

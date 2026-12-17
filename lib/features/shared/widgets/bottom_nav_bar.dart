@@ -14,9 +14,21 @@ class BottomNavBar extends StatelessWidget {
 
   static const _items = [
     (icon: Icons.home_outlined, activeIcon: Icons.home, label: 'Home'),
-    (icon: Icons.show_chart_outlined, activeIcon: Icons.show_chart, label: 'Live Data'),
-    (icon: Icons.search_outlined, activeIcon: Icons.search, label: 'Diagnostic'),
-    (icon: Icons.settings_outlined, activeIcon: Icons.settings, label: 'Settings'),
+    (
+      icon: Icons.show_chart_outlined,
+      activeIcon: Icons.show_chart,
+      label: 'Live Data',
+    ),
+    (
+      icon: Icons.search_outlined,
+      activeIcon: Icons.search,
+      label: 'Diagnostic',
+    ),
+    (
+      icon: Icons.settings_outlined,
+      activeIcon: Icons.settings,
+      label: 'Settings',
+    ),
   ];
 
   @override

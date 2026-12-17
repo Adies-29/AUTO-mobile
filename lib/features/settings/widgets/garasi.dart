@@ -342,7 +342,7 @@ class _VehicleGarageCard extends StatelessWidget {
                           ),
                           const SizedBox(width: 5),
                           Text(
-                            'Skor ${vehicle.healthScore.toStringAsFixed(0)} • ${vehicle.healthStatus}',
+                            'Kesehatan: ${vehicle.healthScore.toStringAsFixed(0)} % • ${vehicle.healthStatus}',
                             style: TextStyle(
                               fontFamily: 'Manrope',
                               fontSize: 11,
