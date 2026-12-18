@@ -6,6 +6,7 @@ class _FakeElm327Transport implements ObdTcpTransport {
   final List<String> sentCommands = [];
   bool _connected = false;
   bool partialMode = false;
+  bool vinUnsupported = false;
 
   @override
   bool get isConnected => _connected;
@@ -56,6 +57,9 @@ class _FakeElm327Transport implements ObdTcpTransport {
         return '430203000562\r\r>';
       case '04':
         return '44\r\r>';
+      case '0902':
+        if (vinUnsupported) return 'NO DATA\r\r>';
+        return '014\r0: 49 02 01 4D 48 4B\r1: 41 34 44 41 32 4A 30\r2: 30 30 30 30 30 30 31\r\r>';
       default:
         return 'NO DATA\r\r>';
     }
@@ -133,6 +137,34 @@ void main() {
     expect(dtcs, equals(['P0300', 'P0562']));
     expect(cleared, isTrue);
     expect(transport.sentCommands, containsAll(['03', '04']));
+
+    await service.dispose();
+  });
+
+  test('ObdWifiService.readVin pauses polling cleanly, decodes Mode 09 02, and resumes polling even on NO DATA', () async {
+    final transport = _FakeElm327Transport();
+    final service = ObdWifiService(
+      transportFactory: (_) => transport,
+      pollInterval: const Duration(milliseconds: 50),
+    );
+
+    expect(await service.readVin(), isNull); // Disconnected returns null safely
+
+    await service.connectAndStartPolling(
+      host: '192.168.0.10',
+      port: 35000,
+      bindToWifi: false,
+    );
+
+    final vin = await service.readVin();
+    expect(vin, equals('MHKA4DA2J00000001'));
+    expect(transport.sentCommands, contains('0902'));
+
+    // NO DATA still preserves connection and returns null
+    transport.vinUnsupported = true;
+    final missingVin = await service.readVin();
+    expect(missingVin, isNull);
+    expect(transport.isConnected, isTrue);
 
     await service.dispose();
   });

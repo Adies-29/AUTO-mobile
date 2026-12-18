@@ -1633,7 +1633,7 @@ class _RealtimeAnomalyBannerState extends State<_RealtimeAnomalyBanner>
                     return ClipRect(
                       child: SizeTransition(
                         sizeFactor: _expandCurve,
-                        axisAlignment: -1,
+                        alignment: AlignmentDirectional.topStart,
                         child: FadeTransition(
                           opacity: _expandCurve,
                           child: child,

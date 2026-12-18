@@ -1,3 +1,5 @@
+import 'vehicle_catalog_model.dart';
+
 enum VehicleIdentificationStatus {
   matched('MATCHED'),
   unsupportedVehicle('UNSUPPORTED_VEHICLE'),
@@ -79,6 +81,7 @@ class VehicleIdentificationResult {
     this.detection,
     this.prediction,
     this.topCandidates = const [],
+    this.matchedCatalogs = const [],
     this.unsupportedConfidence,
   });
 
@@ -92,6 +95,7 @@ class VehicleIdentificationResult {
   final VehicleDetectionBox? detection;
   final VehiclePredictionCandidate? prediction;
   final List<VehiclePredictionCandidate> topCandidates;
+  final List<VehicleCatalogItem> matchedCatalogs;
   final double? unsupportedConfidence;
 
   bool get isMatched =>
@@ -147,6 +151,18 @@ class VehicleIdentificationResult {
                 .take(3)
                 .toList(growable: false);
 
+    final rawMatchedCatalogs = json['matchedCatalogs'];
+    final parsedMatchedCatalogs =
+        (status == VehicleIdentificationStatus.unsupportedVehicle ||
+                status == VehicleIdentificationStatus.noVehicleDetected ||
+                rawMatchedCatalogs is! List)
+            ? const <VehicleCatalogItem>[]
+            : rawMatchedCatalogs
+                .whereType<Map<String, dynamic>>()
+                .map(VehicleCatalogItem.fromJson)
+                .where((c) => c.id.isNotEmpty && c.isActive)
+                .toList(growable: false);
+
     return VehicleIdentificationResult(
       recognized: status == VehicleIdentificationStatus.matched &&
           json['recognized'] == true &&
@@ -158,6 +174,7 @@ class VehicleIdentificationResult {
       detection: detection,
       prediction: prediction,
       topCandidates: parsedCandidates,
+      matchedCatalogs: parsedMatchedCatalogs,
       unsupportedConfidence:
           (json['unsupportedConfidence'] as num?)?.toDouble(),
     );

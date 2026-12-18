@@ -23,6 +23,8 @@ class ObdConnectionProvider extends ChangeNotifier {
     TelemetrySyncService? telemetrySyncService,
     String? Function()? tokenProvider,
     String? Function()? userRoleProvider,
+    Future<bool> Function()? tokenRefreshHandler,
+    Future<void> Function()? onAuthExpired,
     void Function(Map<String, dynamic> alert)? onAnomalyAlert,
   })  : _obdWifiService = obdWifiService ?? ObdWifiService(),
         _onAnomalyAlertHandler = onAnomalyAlert {
@@ -30,6 +32,8 @@ class ObdConnectionProvider extends ChangeNotifier {
         TelemetrySyncService(
           tokenProvider: tokenProvider,
           userRoleProvider: userRoleProvider,
+          tokenRefreshHandler: tokenRefreshHandler,
+          onAuthExpired: onAuthExpired,
           onStatusChanged: _handleSyncStatusChanged,
           onAnomalyAlert: _handleAnomalyAlertFromSync,
         );
@@ -87,6 +91,14 @@ class ObdConnectionProvider extends ChangeNotifier {
     _syncService.attachUserRoleProvider(provider);
   }
 
+  void attachTokenRefreshHandler(Future<bool> Function()? handler) {
+    _syncService.attachTokenRefreshHandler(handler);
+  }
+
+  void attachAuthExpiredHandler(Future<void> Function()? handler) {
+    _syncService.attachAuthExpiredHandler(handler);
+  }
+
   void attachAnomalyAlertHandler(void Function(Map<String, dynamic> alert)? handler) {
     _onAnomalyAlertHandler = handler;
   }
@@ -108,6 +120,11 @@ class ObdConnectionProvider extends ChangeNotifier {
   Future<List<String>> scanDtcs() => _obdWifiService.scanDtcs();
 
   Future<bool> clearDtcs() => _obdWifiService.clearDtcs();
+
+  Future<String?> readVin() async {
+    if (!isConnected) return null;
+    return _obdWifiService.readVin();
+  }
 
   Future<void> ensureSettingsLoaded() async {
     if (_settingsLoaded) return;

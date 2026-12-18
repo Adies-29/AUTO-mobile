@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/vehicle_catalog_model.dart';
 import '../models/vehicle_identification_model.dart';
 import '../models/vehicle_model.dart';
 import '../network/api_client.dart';
@@ -15,16 +16,33 @@ class VehiclesProvider extends ChangeNotifier {
   Future<void> Function(String vehicleId)? onActiveVehicleChanged;
 
   List<VehicleModel> _vehicles = [];
+  List<VehicleCatalogItem> _catalogs = [];
+  bool _catalogsLoaded = false;
   String? _selectedVehicleId;
   bool _isLoading = false;
+  bool _isLoadingCatalogs = false;
+  bool _isDecodingVin = false;
   bool _isSubmitting = false;
   bool _isIdentifying = false;
   String? _errorMessage;
   bool _disposed = false;
 
   List<VehicleModel> get vehicles => List.unmodifiable(_vehicles);
+  List<VehicleCatalogItem> get catalogs => List.unmodifiable(_catalogs);
+  List<String> get catalogBrands {
+    final brands = _catalogs
+        .where((c) => c.isActive && c.brand.isNotEmpty)
+        .map((c) => c.brand)
+        .toSet()
+        .toList(growable: false);
+    brands.sort();
+    return brands;
+  }
+
   String? get selectedVehicleId => _selectedVehicleId;
   bool get isLoading => _isLoading;
+  bool get isLoadingCatalogs => _isLoadingCatalogs;
+  bool get isDecodingVin => _isDecodingVin;
   bool get isSubmitting => _isSubmitting;
   bool get isIdentifying => _isIdentifying;
   String? get errorMessage => _errorMessage;
@@ -151,6 +169,126 @@ class VehiclesProvider extends ChangeNotifier {
     }
   }
 
+  Future<List<VehicleCatalogItem>> fetchVehicleCatalogs({
+    String? brand,
+    String? search,
+    String? visionClassName,
+    String? fuelType,
+    bool forceRefresh = false,
+  }) async {
+    final isUnfiltered =
+        (brand == null || brand.trim().isEmpty) &&
+        (search == null || search.trim().isEmpty) &&
+        (visionClassName == null || visionClassName.trim().isEmpty) &&
+        (fuelType == null || fuelType.trim().isEmpty);
+
+    if (isUnfiltered && !forceRefresh && _catalogsLoaded && _catalogs.isNotEmpty) {
+      return catalogs;
+    }
+
+    _isLoadingCatalogs = true;
+    _errorMessage = null;
+    _notify();
+
+    try {
+      final queryParams = <String, String>{
+        if (brand != null && brand.trim().isNotEmpty) 'brand': brand.trim(),
+        if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+        if (visionClassName != null && visionClassName.trim().isNotEmpty)
+          'visionClassName': visionClassName.trim(),
+        if (fuelType != null && fuelType.trim().isNotEmpty)
+          'fuelType': fuelType.trim().toUpperCase(),
+      };
+      final path = queryParams.isEmpty
+          ? '/api/v1/vehicle-catalogs'
+          : Uri(
+              path: '/api/v1/vehicle-catalogs',
+              queryParameters: queryParams,
+            ).toString();
+
+      final response = await _apiClient.get(path);
+      final parsed = response is List
+          ? response
+              .whereType<Map<String, dynamic>>()
+              .map(VehicleCatalogItem.fromJson)
+              .where((c) => c.id.isNotEmpty && c.isActive)
+              .toList(growable: false)
+          : const <VehicleCatalogItem>[];
+
+      if (isUnfiltered) {
+        _catalogs = parsed;
+        _catalogsLoaded = true;
+      }
+      return parsed;
+    } on ApiException catch (e) {
+      _errorMessage = e.message;
+      return isUnfiltered ? catalogs : const <VehicleCatalogItem>[];
+    } catch (e) {
+      _errorMessage = e.toString();
+      return isUnfiltered ? catalogs : const <VehicleCatalogItem>[];
+    } finally {
+      _isLoadingCatalogs = false;
+      _notify();
+    }
+  }
+
+  Future<VinDecodeResult> decodeVin(String vin) async {
+    final cleanedVin = vin.replaceAll(RegExp(r'[\s-]+'), '').toUpperCase();
+    _isDecodingVin = true;
+    _errorMessage = null;
+    _notify();
+
+    try {
+      final response = await _apiClient.post(
+        '/api/v1/vehicles/decode-vin',
+        body: {'vin': cleanedVin},
+      );
+      if (response is! Map<String, dynamic>) {
+        throw const ApiException(message: 'Respons decode VIN tidak valid.');
+      }
+      return VinDecodeResult.fromJson(response);
+    } on ApiException catch (e) {
+      _errorMessage = e.message;
+      _notify();
+      rethrow;
+    } finally {
+      _isDecodingVin = false;
+      _notify();
+    }
+  }
+
+  Future<VehicleModel> createVehicleFromCatalog({
+    required String catalogId,
+    required String licensePlate,
+    required int year,
+    double? currentOdometerKm,
+    String? vin,
+  }) {
+    final normalizedVin = vin?.replaceAll(RegExp(r'[\s-]+'), '').toUpperCase();
+    return _submitVehicleCreation({
+      'catalogId': catalogId.trim(),
+      'licensePlate': licensePlate.trim().toUpperCase(),
+      'year': year,
+      if (normalizedVin != null && normalizedVin.isNotEmpty) 'vin': normalizedVin,
+      'currentOdometerKm': ?currentOdometerKm,
+    });
+  }
+
+  Future<VehicleModel> createVehicleFromVin({
+    required String vin,
+    required String licensePlate,
+    required int year,
+    double? currentOdometerKm,
+  }) {
+    final normalizedVin = vin.replaceAll(RegExp(r'[\s-]+'), '').toUpperCase();
+    return _submitVehicleCreation({
+      'vin': normalizedVin,
+      'licensePlate': licensePlate.trim().toUpperCase(),
+      'year': year,
+      'currentOdometerKm': ?currentOdometerKm,
+    });
+  }
+
   Future<VehicleModel> addVehicle({
     required String licensePlate,
     String? vin,
@@ -159,24 +297,26 @@ class VehiclesProvider extends ChangeNotifier {
     required int year,
     int? engineCapacityCc,
     double? currentOdometerKm,
-  }) async {
+  }) {
+    return _submitVehicleCreation({
+      'licensePlate': licensePlate.trim().toUpperCase(),
+      if (vin != null && vin.trim().isNotEmpty)
+        'vin': vin.replaceAll(RegExp(r'[\s-]+'), '').toUpperCase(),
+      'brand': brand.trim(),
+      'model': model.trim(),
+      'year': year,
+      'engineCapacityCc': ?engineCapacityCc,
+      'currentOdometerKm': ?currentOdometerKm,
+    });
+  }
+
+  Future<VehicleModel> _submitVehicleCreation(Map<String, dynamic> body) async {
     _isSubmitting = true;
     _errorMessage = null;
     _notify();
 
     try {
-      final response = await _apiClient.post(
-        '/api/v1/vehicles',
-        body: {
-          'licensePlate': licensePlate.trim().toUpperCase(),
-          if (vin != null && vin.trim().isNotEmpty) 'vin': vin.trim().toUpperCase(),
-          'brand': brand.trim(),
-          'model': model.trim(),
-          'year': year,
-          'engineCapacityCc': ?engineCapacityCc,
-          'currentOdometerKm': ?currentOdometerKm,
-        },
-      );
+      final response = await _apiClient.post('/api/v1/vehicles', body: body);
 
       if (response is! Map<String, dynamic>) {
         throw const ApiException(message: 'Respons tambah mobil tidak valid');
@@ -204,6 +344,7 @@ class VehiclesProvider extends ChangeNotifier {
 
   Future<VehicleModel> updateVehicle(
     String id, {
+    String? catalogId,
     String? licensePlate,
     String? vin,
     String? brand,
@@ -218,12 +359,15 @@ class VehiclesProvider extends ChangeNotifier {
 
     try {
       final body = <String, dynamic>{
+        if (catalogId != null && catalogId.trim().isNotEmpty)
+          'catalogId': catalogId.trim(),
         if (licensePlate != null) 'licensePlate': licensePlate.trim().toUpperCase(),
         if (vin != null) 'vin': vin.trim().toUpperCase(),
-        if (brand != null) 'brand': brand.trim(),
-        if (model != null) 'model': model.trim(),
+        if (catalogId == null && brand != null) 'brand': brand.trim(),
+        if (catalogId == null && model != null) 'model': model.trim(),
         'year': ?year,
-        'engineCapacityCc': ?engineCapacityCc,
+        if (catalogId == null && engineCapacityCc != null)
+          'engineCapacityCc': engineCapacityCc,
         'currentOdometerKm': ?currentOdometerKm,
       };
 
@@ -313,6 +457,8 @@ class VehiclesProvider extends ChangeNotifier {
 
   Future<void> clear() async {
     _vehicles = [];
+    _catalogs = [];
+    _catalogsLoaded = false;
     _selectedVehicleId = null;
     _errorMessage = null;
     try {

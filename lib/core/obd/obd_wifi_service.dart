@@ -6,6 +6,7 @@ import 'obd_dtc_parser.dart';
 import 'obd_pid_parser.dart';
 import 'obd_tcp_transport.dart';
 import 'obd_telemetry_model.dart';
+import 'obd_vin_parser.dart';
 
 /// Service managing ELM327 Wi-Fi TCP connection, AT initialization, sequential command queue,
 /// and 2-second PID polling loop.
@@ -157,6 +158,26 @@ class ObdWifiService {
       final raw = await sendRawCommand('04', timeout: const Duration(seconds: 4));
       final cleaned = ObdPidParser.cleanHexResponse(raw);
       return cleaned.contains('44') || cleaned.contains('OK');
+    } finally {
+      _isScanPaused = false;
+    }
+  }
+
+  /// Pauses PID polling briefly and reads the vehicle VIN via OBD-II Mode `09 02`.
+  /// Returns `null` safely if disconnected, unsupported (`NO DATA`), or unparseable,
+  /// without interrupting active polling or dropping the connection.
+  Future<String?> readVin() async {
+    final transport = _transport;
+    if (transport == null || !transport.isConnected) {
+      return null;
+    }
+
+    _isScanPaused = true;
+    try {
+      final raw = await sendRawCommand('0902', timeout: const Duration(seconds: 4));
+      return ObdVinParser.parseMode0902Response(raw);
+    } catch (_) {
+      return null;
     } finally {
       _isScanPaused = false;
     }

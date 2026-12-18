@@ -98,6 +98,8 @@ List<SingleChildWidget> buildAppProviders({
         );
 
         apiClient.attachUnauthorizedHandler(authProvider.handleUnauthorized);
+        obdProvider.attachTokenRefreshHandler(apiClient.refreshSessionTokens);
+        obdProvider.attachAuthExpiredHandler(authProvider.handleUnauthorized);
         obdProvider.attachUserRoleProvider(() => authProvider.user?.role);
         obdProvider.attachAnomalyAlertHandler((alertJson) {
           final added = diagnosticsProvider.prependRealtimeAlert(alertJson);

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:auto/core/network/api_client.dart';
 import 'package:auto/core/obd/obd_telemetry_model.dart';
 import 'package:auto/core/obd/telemetry_sync_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -123,6 +124,174 @@ void main() {
     // Buffer MUST be preserved on 401 Unauthorized
     expect(syncService.bufferedCount, equals(1));
     expect(syncService.lastError, contains('401'));
+    expect(syncService.status, equals(BackendSyncStatus.offlineBuffered));
+
+    syncService.dispose();
+  });
+
+  test('TelemetrySyncService retries trips/start & ingest once after 401 tokenRefreshHandler success', () async {
+    var currentToken = 'expired-jwt';
+    var refreshCalls = 0;
+    var authExpiredCalls = 0;
+    String? socketTokenOnConnect;
+
+    final mockClient = MockClient((request) async {
+      if (request.headers['Authorization'] != 'Bearer fresh-jwt') {
+        return http.Response(jsonEncode({'statusCode': 401, 'message': 'Expired'}), 401);
+      }
+      if (request.url.path.endsWith('/trips/start')) {
+        return http.Response(jsonEncode({'id': 'trip-refreshed-1'}), 201);
+      }
+      if (request.url.path.endsWith('/ingest')) {
+        return http.Response(jsonEncode({'accepted': 1}), 200);
+      }
+      return http.Response(jsonEncode({'status': 'COMPLETED'}), 200);
+    });
+
+    final syncService = TelemetrySyncService(
+      httpClient: mockClient,
+      tokenProvider: () => currentToken,
+      tokenRefreshHandler: () async {
+        refreshCalls += 1;
+        currentToken = 'fresh-jwt';
+        return true;
+      },
+      onAuthExpired: () async {
+        authExpiredCalls += 1;
+      },
+      socketFactory: (url, {accessToken}) {
+        socketTokenOnConnect = accessToken;
+        return sio.io(
+          url,
+          sio.OptionBuilder()
+              .setTransports(['websocket'])
+              .disableAutoConnect()
+              .setAuth({'token': accessToken ?? ''})
+              .build(),
+        );
+      },
+    );
+
+    await syncService.startSync(
+      backendBaseUrl: 'http://localhost:3000',
+      vehicleId: '22222222-2222-4222-8222-222222222222',
+    );
+
+    expect(refreshCalls, equals(1));
+    expect(syncService.activeTripId, equals('trip-refreshed-1'));
+    expect(socketTokenOnConnect, equals('fresh-jwt'));
+
+    // Now expire token again and ensure flushOfflineBuffer refreshes and retries batch cleanly
+    currentToken = 'expired-jwt-2';
+    syncService.sendTelemetry(
+      ObdTelemetryData(
+        recordedAt: DateTime.utc(2026, 12, 17, 10, 0, 0),
+        engineRpm: 2100,
+      ),
+    );
+    await syncService.flushOfflineBuffer();
+
+    expect(refreshCalls, equals(2));
+    expect(syncService.bufferedCount, equals(0));
+    expect(authExpiredCalls, equals(0));
+
+    syncService.dispose();
+  });
+
+  test('TelemetrySyncService refreshes WebSocket token once on 401 exception and stops on repeated failure', () async {
+    var currentToken = 'ws-jwt-v1';
+    final socketTokens = <String?>[];
+    var refreshCalls = 0;
+    var authExpiredCalls = 0;
+    var shouldRefreshSucceed = true;
+
+    final mockClient = MockClient((request) async {
+      if (request.url.path.endsWith('/trips/start')) {
+        return http.Response(jsonEncode({'id': 'trip-ws-1'}), 201);
+      }
+      return http.Response(jsonEncode({'ok': true}), 200);
+    });
+
+    final syncService = TelemetrySyncService(
+      httpClient: mockClient,
+      tokenProvider: () => currentToken,
+      tokenRefreshHandler: () async {
+        refreshCalls += 1;
+        if (!shouldRefreshSucceed) {
+          return false;
+        }
+        currentToken = 'ws-jwt-v2';
+        return true;
+      },
+      onAuthExpired: () async {
+        authExpiredCalls += 1;
+      },
+      socketFactory: (url, {accessToken}) {
+        socketTokens.add(accessToken);
+        return sio.io(
+          url,
+          sio.OptionBuilder()
+              .setTransports(['websocket'])
+              .disableAutoConnect()
+              .setAuth({'token': accessToken ?? ''})
+              .build(),
+        );
+      },
+    );
+
+    await syncService.startSync(
+      backendBaseUrl: 'http://localhost:3000',
+      vehicleId: '22222222-2222-4222-8222-222222222222',
+    );
+    expect(socketTokens, equals(['ws-jwt-v1']));
+
+    // Simulate server WS sending 401 exception -> 1x refresh + reconnect with new token
+    syncService.handleSocketExceptionPayload({'statusCode': 401, 'message': 'Unauthorized'});
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    expect(refreshCalls, equals(1));
+    expect(socketTokens, equals(['ws-jwt-v1', 'ws-jwt-v2']));
+    expect(authExpiredCalls, equals(0));
+
+    // A second 401 before a successful connect halts reconnect loop and triggers onAuthExpired
+    shouldRefreshSucceed = false;
+    syncService.handleSocketConnectErrorPayload({'statusCode': 401, 'message': 'Unauthorized'});
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    expect(refreshCalls, equals(1));
+    expect(authExpiredCalls, equals(1));
+    expect(syncService.lastError, contains('401'));
+
+    syncService.dispose();
+  });
+
+  test('TelemetrySyncService keeps offline buffer on refresh network error without expiring session', () async {
+    var authExpiredCalls = 0;
+
+    final mockClient = MockClient((_) async {
+      return http.Response(jsonEncode({'statusCode': 401, 'message': 'Unauthorized'}), 401);
+    });
+
+    final syncService = TelemetrySyncService(
+      httpClient: mockClient,
+      tokenProvider: () => 'expired-jwt',
+      tokenRefreshHandler: () async {
+        throw const ApiException(message: 'Network down', isNetworkError: true);
+      },
+      onAuthExpired: () async {
+        authExpiredCalls += 1;
+      },
+      socketFactory: (url, {accessToken}) => sio.io(
+        url,
+        sio.OptionBuilder().setTransports(['websocket']).disableAutoConnect().build(),
+      ),
+    );
+
+    await syncService.startSync(
+      backendBaseUrl: 'http://localhost:3000',
+      vehicleId: '22222222-2222-4222-8222-222222222222',
+    );
+    expect(authExpiredCalls, equals(0));
     expect(syncService.status, equals(BackendSyncStatus.offlineBuffered));
 
     syncService.dispose();

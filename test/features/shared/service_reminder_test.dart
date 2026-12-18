@@ -229,8 +229,11 @@ void main() {
     await tester.tap(find.text('Buka Pengaturan'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Atur Jadwal Servis'), findsOneWidget);
-    final saveButton = find.text('Simpan & Jadwalkan');
+    expect(find.text('Jadwal Servis'), findsOneWidget);
+    final saveButton = find.descendant(
+      of: find.byType(ElevatedButton),
+      matching: find.textContaining('Jadwalkan '),
+    );
     await tester.ensureVisible(saveButton);
     await tester.tap(saveButton);
     await tester.pumpAndSettle();

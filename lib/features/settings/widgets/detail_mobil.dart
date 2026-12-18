@@ -1,3 +1,4 @@
+import 'package:auto/core/models/vehicle_catalog_model.dart';
 import 'package:auto/core/models/vehicle_model.dart';
 import 'package:auto/core/providers/obd_connection_provider.dart';
 import 'package:auto/core/providers/vehicles_provider.dart';
@@ -6,6 +7,14 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'history_scan.dart';
+
+ObdConnectionProvider? _maybeWatchObdProvider(BuildContext context) {
+  try {
+    return Provider.of<ObdConnectionProvider>(context);
+  } on ProviderNotFoundException {
+    return null;
+  }
+}
 
 class DetailMobilScreen extends StatelessWidget {
   const DetailMobilScreen({super.key, this.vehicle});
@@ -23,7 +32,7 @@ class DetailMobilScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final vehiclesProvider = context.watch<VehiclesProvider>();
-    final obd = context.watch<ObdConnectionProvider>();
+    final obd = _maybeWatchObdProvider(context);
     final resolved = _resolveVehicle(vehiclesProvider);
 
     if (resolved == null) {
@@ -121,6 +130,42 @@ class DetailMobilScreen extends StatelessWidget {
                 color: AppColors.secondary,
               ),
             ),
+            if (resolved.isPendingCatalog) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF7E6),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: const Color(0xFFF59E0B).withValues(alpha: 0.45),
+                  ),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.hourglass_top_rounded,
+                      size: 14,
+                      color: Color(0xFFB45309),
+                    ),
+                    SizedBox(width: 6),
+                    Text(
+                      'Menunggu Verifikasi Katalog',
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFFB45309),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 20),
             Center(
               child: Image.asset(
@@ -146,8 +191,10 @@ class DetailMobilScreen extends StatelessWidget {
                 ),
                 _buildSummaryItem(
                   label: 'OBD-II',
-                  value: obd.isConnected && isActive ? 'Terhubung' : 'Siaga',
-                  valueColor: obd.isConnected && isActive
+                  value: (obd?.isConnected ?? false) && isActive
+                      ? 'Terhubung'
+                      : 'Siaga',
+                  valueColor: (obd?.isConnected ?? false) && isActive
                       ? AppColors.blue
                       : AppColors.secondary,
                 ),
@@ -280,89 +327,19 @@ class DetailMobilScreen extends StatelessWidget {
     BuildContext context,
     VehicleModel target,
   ) async {
-    final plateCtrl = TextEditingController(text: target.licensePlate);
-    final brandCtrl = TextEditingController(text: target.brand);
-    final modelCtrl = TextEditingController(text: target.model);
-    final yearCtrl = TextEditingController(text: target.year.toString());
-    final odoCtrl = TextEditingController(
-      text: target.currentOdometerKm.toStringAsFixed(0),
-    );
-    final formKey = GlobalKey<FormState>();
-
-    final saved = await showDialog<bool>(
+    final result = await showDialog<_EditVehiclePayload>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Edit Kendaraan'),
-        content: SingleChildScrollView(
-          child: Form(
-            key: formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextFormField(
-                  controller: plateCtrl,
-                  decoration: const InputDecoration(labelText: 'Plat Nomor'),
-                  validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null,
-                ),
-                TextFormField(
-                  controller: brandCtrl,
-                  decoration: const InputDecoration(labelText: 'Merek'),
-                  validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null,
-                ),
-                TextFormField(
-                  controller: modelCtrl,
-                  decoration: const InputDecoration(labelText: 'Model'),
-                  validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null,
-                ),
-                TextFormField(
-                  controller: yearCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Tahun'),
-                  validator: (v) {
-                    final parsed = int.tryParse(v?.trim() ?? '');
-                    return (parsed == null || parsed < 1980 || parsed > 2030)
-                        ? 'Tahun 1980-2030'
-                        : null;
-                  },
-                ),
-                TextFormField(
-                  controller: odoCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Odometer (km)'),
-                ),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Batal'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              if (formKey.currentState?.validate() ?? false) {
-                Navigator.pop(dialogContext, true);
-              }
-            },
-            child: const Text('Simpan'),
-          ),
-        ],
-      ),
+      builder: (_) => _EditVehicleDialog(target: target),
     );
 
-    if (saved == true && context.mounted) {
+    if (result != null && context.mounted) {
       try {
         await context.read<VehiclesProvider>().updateVehicle(
           target.id,
-          licensePlate: plateCtrl.text.trim(),
-          brand: brandCtrl.text.trim(),
-          model: modelCtrl.text.trim(),
-          year: int.parse(yearCtrl.text.trim()),
-          currentOdometerKm: double.tryParse(odoCtrl.text.trim()),
+          catalogId: result.catalogId,
+          licensePlate: result.licensePlate,
+          year: result.year,
+          currentOdometerKm: result.currentOdometerKm,
         );
         if (!context.mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
@@ -374,12 +351,6 @@ class DetailMobilScreen extends StatelessWidget {
             .showSnackBar(SnackBar(content: Text('Gagal memperbarui: $e')));
       }
     }
-
-    plateCtrl.dispose();
-    brandCtrl.dispose();
-    modelCtrl.dispose();
-    yearCtrl.dispose();
-    odoCtrl.dispose();
   }
 
   Future<void> _confirmDelete(BuildContext context, VehicleModel target) async {
@@ -465,6 +436,274 @@ class DetailMobilScreen extends StatelessWidget {
             fontWeight: FontWeight.w600,
             color: AppColors.black,
           ),
+        ),
+      ],
+    );
+  }
+}
+
+class _EditVehiclePayload {
+  const _EditVehiclePayload({
+    required this.licensePlate,
+    required this.year,
+    this.currentOdometerKm,
+    this.catalogId,
+  });
+
+  final String licensePlate;
+  final int year;
+  final double? currentOdometerKm;
+  final String? catalogId;
+}
+
+class _EditVehicleDialog extends StatefulWidget {
+  const _EditVehicleDialog({required this.target});
+
+  final VehicleModel target;
+
+  @override
+  State<_EditVehicleDialog> createState() => _EditVehicleDialogState();
+}
+
+class _EditVehicleDialogState extends State<_EditVehicleDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _plateCtrl;
+  late final TextEditingController _yearCtrl;
+  late final TextEditingController _odoCtrl;
+
+  String? _selectedBrand;
+  String? _selectedCatalogId;
+
+  @override
+  void initState() {
+    super.initState();
+    _plateCtrl = TextEditingController(text: widget.target.licensePlate);
+    _yearCtrl = TextEditingController(text: widget.target.year.toString());
+    _odoCtrl = TextEditingController(
+      text: widget.target.currentOdometerKm.toStringAsFixed(0),
+    );
+    _selectedCatalogId = widget.target.catalogId;
+    _selectedBrand = widget.target.catalog?.brand;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final provider = context.read<VehiclesProvider>();
+      if (provider.catalogs.isEmpty) {
+        provider.fetchVehicleCatalogs();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _plateCtrl.dispose();
+    _yearCtrl.dispose();
+    _odoCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<VehiclesProvider>();
+    final catalogs = provider.catalogs;
+    final brands = provider.catalogBrands;
+
+    // Resolve initial brand if target.catalogId exists in fetched catalogs
+    if (_selectedBrand == null && _selectedCatalogId != null) {
+      for (final item in catalogs) {
+        if (item.id == _selectedCatalogId) {
+          _selectedBrand = item.brand;
+          break;
+        }
+      }
+    }
+
+    final effectiveBrand =
+        (_selectedBrand != null && brands.contains(_selectedBrand))
+            ? _selectedBrand
+            : null;
+    final variants = effectiveBrand == null
+        ? const <VehicleCatalogItem>[]
+        : catalogs
+            .where((c) => c.brand == effectiveBrand)
+            .toList(growable: false);
+    final effectiveCatalogId =
+        (_selectedCatalogId != null &&
+                variants.any((v) => v.id == _selectedCatalogId))
+            ? _selectedCatalogId
+            : null;
+
+    return AlertDialog(
+      title: const Text('Edit Kendaraan'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: SingleChildScrollView(
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF2F2F7),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Spesifikasi Saat Ini (Terkunci)',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.secondary,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${widget.target.brand} ${widget.target.model}'
+                        '${widget.target.engineCapacityCc != null ? ' • ${widget.target.engineCapacityCc} cc' : ''}',
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.black,
+                        ),
+                      ),
+                      if (widget.target.isPendingCatalog) ...[
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Status: Menunggu Verifikasi Katalog',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFFB45309),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (catalogs.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    widget.target.catalogId == null
+                        ? 'Pilih Katalog Resmi (Opsional)'
+                        : 'Ganti Varian Katalog (Opsional)',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.black,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  DropdownButtonFormField<String>(
+                    key: ValueKey('edit_brand_$effectiveBrand'),
+                    initialValue: effectiveBrand,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Merek Katalog',
+                      isDense: true,
+                    ),
+                    items: brands
+                        .map(
+                          (b) => DropdownMenuItem<String>(
+                            value: b,
+                            child: Text(b, overflow: TextOverflow.ellipsis),
+                          ),
+                        )
+                        .toList(growable: false),
+                    onChanged: (value) {
+                      setState(() {
+                        _selectedBrand = value;
+                        _selectedCatalogId = null;
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    key: ValueKey('edit_variant_${effectiveBrand}_$effectiveCatalogId'),
+                    initialValue: effectiveCatalogId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Model & Varian Katalog',
+                      isDense: true,
+                    ),
+                    items: variants
+                        .map(
+                          (v) => DropdownMenuItem<String>(
+                            value: v.id,
+                            child: Text(
+                              v.fullSpecLabel,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        )
+                        .toList(growable: false),
+                    onChanged: effectiveBrand == null
+                        ? null
+                        : (value) {
+                            setState(() {
+                              _selectedCatalogId = value;
+                            });
+                          },
+                  ),
+                ] else if (provider.isLoadingCatalogs) ...[
+                  const SizedBox(height: 10),
+                  const LinearProgressIndicator(minHeight: 2),
+                ],
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _plateCtrl,
+                  decoration: const InputDecoration(labelText: 'Plat Nomor'),
+                  validator: (v) =>
+                      (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null,
+                ),
+                TextFormField(
+                  controller: _yearCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Tahun'),
+                  validator: (v) {
+                    final parsed = int.tryParse(v?.trim() ?? '');
+                    return (parsed == null || parsed < 1980 || parsed > 2030)
+                        ? 'Tahun 1980-2030'
+                        : null;
+                  },
+                ),
+                TextFormField(
+                  controller: _odoCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Odometer (km)'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Batal'),
+        ),
+        ElevatedButton(
+          onPressed: () {
+            if (!(_formKey.currentState?.validate() ?? false)) return;
+            final catalogChanged =
+                _selectedCatalogId != null &&
+                _selectedCatalogId != widget.target.catalogId;
+            Navigator.pop(
+              context,
+              _EditVehiclePayload(
+                licensePlate: _plateCtrl.text.trim(),
+                year: int.parse(_yearCtrl.text.trim()),
+                currentOdometerKm: double.tryParse(_odoCtrl.text.trim()),
+                catalogId: catalogChanged ? _selectedCatalogId : null,
+              ),
+            );
+          },
+          child: const Text('Simpan'),
         ),
       ],
     );

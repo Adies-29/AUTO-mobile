@@ -71,6 +71,52 @@ class DashboardTopBar extends StatelessWidget {
     );
   }
 
+  Future<void> _confirmAndPerformLogout({
+    required BuildContext context,
+    required BuildContext sheetContext,
+    required AuthService authService,
+    required String dialogTitle,
+    required String dialogContent,
+    required String confirmLabel,
+    required Future<String> Function() action,
+    required String errorPrefix,
+  }) async {
+    Navigator.pop(sheetContext);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(dialogTitle),
+        content: Text(dialogContent),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Batal'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(confirmLabel),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+
+    try {
+      final successMessage = await action();
+      await authService.signOut();
+      if (!context.mounted) return;
+      Navigator.of(context).popUntil((route) => route.isFirst);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(successMessage)));
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('$errorPrefix: $error')));
+    }
+  }
+
   Future<void> _showAuthMenu(BuildContext context, AuthProvider auth) async {
     final authService = context.read<AuthService>();
     final firebaseUser = authService.currentUser;
@@ -191,51 +237,20 @@ class DashboardTopBar extends StatelessWidget {
                   width: double.infinity,
                   height: 46,
                   child: ElevatedButton.icon(
-                    onPressed: () async {
-                      Navigator.pop(sheetContext);
-                      final confirmed = await showDialog<bool>(
-                        context: context,
-                        builder: (dialogContext) => AlertDialog(
-                          title: const Text('Keluar Akun?'),
-                          content: const Text(
-                            'Koneksi OBD aktif dan sesi login saat ini akan dihentikan.',
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () =>
-                                  Navigator.pop(dialogContext, false),
-                              child: const Text('Batal'),
-                            ),
-                            TextButton(
-                              onPressed: () =>
-                                  Navigator.pop(dialogContext, true),
-                              child: const Text('Keluar'),
-                            ),
-                          ],
-                        ),
-                      );
-                      if (confirmed == true && context.mounted) {
-                        try {
-                          await auth.logout();
-                          await authService.signOut();
-                          if (!context.mounted) return;
-                          Navigator.of(context)
-                              .popUntil((route) => route.isFirst);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Kamu sudah keluar')),
-                          );
-                        } catch (error) {
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.of(context)
-                            ..hideCurrentSnackBar()
-                            ..showSnackBar(
-                              SnackBar(
-                                content: Text('Gagal keluar dari akun: $error'),
-                              ),
-                            );
-                        }
-                      }
-                    },
+                    onPressed: () => _confirmAndPerformLogout(
+                      context: context,
+                      sheetContext: sheetContext,
+                      authService: authService,
+                      dialogTitle: 'Keluar Akun?',
+                      dialogContent:
+                          'Koneksi OBD aktif dan sesi login saat ini akan dihentikan.',
+                      confirmLabel: 'Keluar',
+                      action: () async {
+                        await auth.logout();
+                        return 'Kamu sudah keluar';
+                      },
+                      errorPrefix: 'Gagal keluar dari akun',
+                    ),
                     icon: const Icon(Icons.logout, size: 18),
                     label: const Text('Keluar Akun'),
                     style: ElevatedButton.styleFrom(
@@ -248,6 +263,40 @@ class DashboardTopBar extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (auth.isLoggedIn) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 44,
+                    child: OutlinedButton.icon(
+                      onPressed: () => _confirmAndPerformLogout(
+                        context: context,
+                        sheetContext: sheetContext,
+                        authService: authService,
+                        dialogTitle: 'Keluar dari Semua Perangkat?',
+                        dialogContent:
+                            'Seluruh sesi login Anda di semua perangkat akan dihentikan dan koneksi OBD aktif akan diputus.',
+                        confirmLabel: 'Keluar Semua',
+                        action: () async {
+                          final revokedCount = await auth.logoutAllDevices();
+                          return revokedCount != null
+                              ? 'Berhasil keluar dari semua perangkat ($revokedCount sesi dihentikan)'
+                              : 'Sesi lokal dihentikan. Perangkat lain mungkin tetap aktif hingga terhubung kembali.';
+                        },
+                        errorPrefix: 'Gagal keluar dari semua perangkat',
+                      ),
+                      icon: const Icon(Icons.devices_other_rounded, size: 18),
+                      label: const Text('Keluar dari Semua Perangkat'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.anomali,
+                        side: const BorderSide(color: AppColors.anomali),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

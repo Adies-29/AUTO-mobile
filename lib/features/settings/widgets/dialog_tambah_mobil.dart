@@ -1,13 +1,16 @@
 import 'dart:async';
-import 'dart:typed_data';
 
+import 'package:auto/core/models/vehicle_catalog_model.dart';
 import 'package:auto/core/models/vehicle_identification_model.dart';
+import 'package:auto/core/obd/obd_vin_parser.dart';
+import 'package:auto/core/providers/obd_connection_provider.dart';
 import 'package:auto/core/providers/reminder_provider.dart';
 import 'package:auto/core/providers/vehicles_provider.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:auto/core/theme/spacing.dart';
 import 'package:auto/features/shared/widgets/dialog_kenapadaftar_mobil.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
@@ -23,27 +26,25 @@ class PickedVehiclePhoto {
   final String? mimeType;
 }
 
-class _VehicleAutoFillDraft {
-  const _VehicleAutoFillDraft({
-    required this.brand,
-    required this.model,
-    this.engineCapacityCc,
-    required this.sourceLabel,
-    this.confidence,
-    required this.revision,
-  });
-
-  final String brand;
-  final String model;
-  final int? engineCapacityCc;
-  final String sourceLabel;
-  final double? confidence;
-  final int revision;
-}
-
 typedef VehicleImagePicker = Future<PickedVehiclePhoto?> Function(
   ImageSource source,
 );
+
+ObdConnectionProvider? _maybeWatchObdProvider(BuildContext context) {
+  try {
+    return Provider.of<ObdConnectionProvider>(context);
+  } on ProviderNotFoundException {
+    return null;
+  }
+}
+
+ObdConnectionProvider? _maybeReadObdProvider(BuildContext context) {
+  try {
+    return Provider.of<ObdConnectionProvider>(context, listen: false);
+  } on ProviderNotFoundException {
+    return null;
+  }
+}
 
 class DialogTambahMobil extends StatefulWidget {
   const DialogTambahMobil({super.key, this.imagePickerOverride});
@@ -57,13 +58,15 @@ class DialogTambahMobil extends StatefulWidget {
 class _DialogTambahMobilState extends State<DialogTambahMobil>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
-  _VehicleAutoFillDraft? _autoFillDraft;
-  int _draftRevision = 0;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(context.read<VehiclesProvider>().fetchVehicleCatalogs());
+    });
   }
 
   @override
@@ -72,38 +75,8 @@ class _DialogTambahMobilState extends State<DialogTambahMobil>
     super.dispose();
   }
 
-  void _applyPhotoDraft({
-    required String brand,
-    required String model,
-    int? engineCapacityCc,
-    required String sourceLabel,
-    double? confidence,
-  }) {
-    setState(() {
-      _draftRevision += 1;
-      _autoFillDraft = _VehicleAutoFillDraft(
-        brand: brand,
-        model: model,
-        engineCapacityCc: engineCapacityCc,
-        sourceLabel: sourceLabel,
-        confidence: confidence,
-        revision: _draftRevision,
-      );
-    });
-    _tabController.animateTo(0);
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Data merek & model diisi dari foto. Lengkapi plat nomor & tahun.',
-          ),
-        ),
-      );
-  }
-
-  void _switchToManualTab() {
-    _tabController.animateTo(0);
+  void _switchToVinTab() {
+    _tabController.animateTo(1);
   }
 
   @override
@@ -144,137 +117,320 @@ class _DialogTambahMobilState extends State<DialogTambahMobil>
             fontSize: 14,
           ),
           tabs: const [
-            Tab(text: 'Isi Manual'),
-            Tab(text: 'Foto Mobil'),
+            Tab(text: 'Katalog & Scan AI'),
+            Tab(text: 'Kode VIN'),
           ],
         ),
       ),
       body: TabBarView(
         controller: _tabController,
         children: [
-          _ManualFormTab(autoFillDraft: _autoFillDraft),
-          _ScanFotoTab(
+          _CatalogAndScanTab(
             imagePickerOverride: widget.imagePickerOverride,
-            onApplyDraft: _applyPhotoDraft,
-            onSwitchToManual: _switchToManualTab,
+            onSwitchToVinTab: _switchToVinTab,
           ),
+          const _VinFallbackTab(),
         ],
       ),
     );
   }
 }
 
-class _ManualFormTab extends StatefulWidget {
-  const _ManualFormTab({this.autoFillDraft});
+class _CatalogAndScanTab extends StatefulWidget {
+  const _CatalogAndScanTab({
+    this.imagePickerOverride,
+    required this.onSwitchToVinTab,
+  });
 
-  final _VehicleAutoFillDraft? autoFillDraft;
+  final VehicleImagePicker? imagePickerOverride;
+  final VoidCallback onSwitchToVinTab;
 
   @override
-  State<_ManualFormTab> createState() => _ManualFormTabState();
+  State<_CatalogAndScanTab> createState() => _CatalogAndScanTabState();
 }
 
-class _ManualFormTabState extends State<_ManualFormTab>
+class _CatalogAndScanTabState extends State<_CatalogAndScanTab>
     with AutomaticKeepAliveClientMixin {
+  static const List<String> _supportedModels = [
+    'Avanza G',
+    'Kijang Innova',
+    'Brio',
+    'Creta',
+    'Gran Max',
+  ];
+
   final _formKey = GlobalKey<FormState>();
+  final _catalogAutocompleteController = TextEditingController();
+  final _catalogAutocompleteFocusNode = FocusNode();
   final _plateController = TextEditingController();
-  final _brandController = TextEditingController();
-  final _modelController = TextEditingController();
   final _yearController = TextEditingController();
-  final _vinController = TextEditingController();
-  final _ccController = TextEditingController();
   final _odometerController = TextEditingController();
   final _dateController = TextEditingController();
+  final ImagePicker _imagePicker = ImagePicker();
 
+  String? _selectedBrand;
+  VehicleCatalogItem? _selectedCatalog;
   DateTime? _selectedOilDate;
-  bool _showAutoFillBanner = false;
-  _VehicleAutoFillDraft? _appliedDraft;
+  String? _catalogValidationError;
 
-  final List<Map<String, String>> _presetCars = const [
-    {
-      'full': 'Toyota Avanza G 2022',
-      'brand': 'Toyota',
-      'model': 'Avanza G',
-      'year': '2022',
-    },
-    {
-      'full': 'Honda Brio 2023',
-      'brand': 'Honda',
-      'model': 'Brio',
-      'year': '2023',
-    },
-    {
-      'full': 'Hyundai Creta 2023',
-      'brand': 'Hyundai',
-      'model': 'Creta',
-      'year': '2023',
-    },
-    {
-      'full': 'Toyota Kijang Innova 2022',
-      'brand': 'Toyota',
-      'model': 'Kijang Innova',
-      'year': '2022',
-    },
-    {
-      'full': 'Daihatsu Gran Max 2021',
-      'brand': 'Daihatsu',
-      'model': 'Gran Max',
-      'year': '2021',
-    },
-  ];
+  // AI Scan state
+  Uint8List? _selectedPhotoBytes;
+  bool _isIdentifying = false;
+  VehicleIdentificationResult? _scanResult;
+  String? _identifyError;
+  VehiclePredictionCandidate? _selectedLowConfidenceCandidate;
+  List<VehicleCatalogItem> _candidateCatalogVariants = const [];
+  bool _isLoadingCandidateVariants = false;
 
   @override
   bool get wantKeepAlive => true;
 
   @override
-  void initState() {
-    super.initState();
-    if (widget.autoFillDraft != null) {
-      _applyDraftToControllers(widget.autoFillDraft!, notify: false);
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _ManualFormTab oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final incoming = widget.autoFillDraft;
-    if (incoming != null &&
-        incoming.revision != oldWidget.autoFillDraft?.revision) {
-      _applyDraftToControllers(incoming, notify: true);
-    }
-  }
-
-  void _applyDraftToControllers(
-    _VehicleAutoFillDraft draft, {
-    required bool notify,
-  }) {
-    _brandController.text = draft.brand;
-    _modelController.text = draft.model;
-    _ccController.text = draft.engineCapacityCc != null
-        ? draft.engineCapacityCc.toString()
-        : '';
-
-    if (notify) {
-      setState(() {
-        _appliedDraft = draft;
-        _showAutoFillBanner = true;
-      });
-    } else {
-      _appliedDraft = draft;
-      _showAutoFillBanner = true;
-    }
-  }
-
-  @override
   void dispose() {
+    _catalogAutocompleteController.dispose();
+    _catalogAutocompleteFocusNode.dispose();
     _plateController.dispose();
-    _brandController.dispose();
-    _modelController.dispose();
     _yearController.dispose();
-    _vinController.dispose();
-    _ccController.dispose();
     _odometerController.dispose();
     _dateController.dispose();
     super.dispose();
+  }
+
+  Future<PickedVehiclePhoto?> _pickImage(ImageSource source) async {
+    final override = widget.imagePickerOverride;
+    if (override != null) {
+      return override(source);
+    }
+
+    final file = await _imagePicker.pickImage(
+      source: source,
+      maxWidth: 1600,
+      maxHeight: 1600,
+      imageQuality: 88,
+    );
+    if (file == null) return null;
+
+    final bytes = await file.readAsBytes();
+    return PickedVehiclePhoto(
+      bytes: bytes,
+      filename: file.name.isEmpty ? 'vehicle.jpg' : file.name,
+      mimeType: file.mimeType,
+    );
+  }
+
+  Future<void> _handlePickAndIdentify(ImageSource source) async {
+    try {
+      final picked = await _pickImage(source);
+      if (picked == null || !mounted) return;
+
+      setState(() {
+        _selectedPhotoBytes = picked.bytes;
+        _isIdentifying = true;
+        _scanResult = null;
+        _identifyError = null;
+        _selectedLowConfidenceCandidate = null;
+        _candidateCatalogVariants = const [];
+        _catalogValidationError = null;
+      });
+
+      final provider = context.read<VehiclesProvider>();
+      final result = await provider.identifyVehicleFromPhoto(
+        bytes: picked.bytes,
+        filename: picked.filename,
+        mimeType: picked.mimeType,
+      );
+
+      if (!mounted) return;
+
+      var allCatalogs = provider.catalogs;
+      if (result.isMatched &&
+          result.matchedCatalogs.isEmpty &&
+          allCatalogs.isEmpty &&
+          result.prediction != null) {
+        allCatalogs = await provider.fetchVehicleCatalogs(
+          visionClassName: result.prediction!.label,
+        );
+        if (!mounted) return;
+      }
+
+      final autoSelected = result.isMatched
+          ? _pickAutoCatalogForMatched(result, allCatalogs)
+          : null;
+
+      setState(() {
+        _isIdentifying = false;
+        _scanResult = result;
+        if (autoSelected != null) {
+          _selectedCatalog = autoSelected;
+          _selectedBrand = autoSelected.brand;
+          _catalogValidationError = null;
+        } else if (result.isMatched && result.prediction != null) {
+          _selectedBrand = result.prediction!.brand;
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isIdentifying = false;
+        _scanResult = null;
+        _identifyError = e.toString();
+      });
+    }
+  }
+
+  VehicleCatalogItem? _pickAutoCatalogForMatched(
+    VehicleIdentificationResult result,
+    List<VehicleCatalogItem> allCatalogs,
+  ) {
+    final variants = _resolveMatchedVariants(result, allCatalogs);
+    if (variants.isEmpty) return null;
+
+    final prediction = result.prediction;
+    final targetLabel = prediction?.label.toLowerCase();
+    final exactVisionMatches = targetLabel == null
+        ? variants
+        : variants
+            .where((c) => c.visionClassName?.toLowerCase() == targetLabel)
+            .toList(growable: false);
+
+    final candidates =
+        exactVisionMatches.isNotEmpty ? exactVisionMatches : variants;
+    final suggestedCc = prediction?.suggestedEngineCapacityCc;
+    if (suggestedCc == null || candidates.length == 1) {
+      return candidates.first;
+    }
+
+    var best = candidates.first;
+    var bestDiff = (best.engineCapacityCc - suggestedCc).abs();
+    for (final item in candidates.skip(1)) {
+      final diff = (item.engineCapacityCc - suggestedCc).abs();
+      if (diff < bestDiff) {
+        best = item;
+        bestDiff = diff;
+      }
+    }
+    return best;
+  }
+
+  List<VehicleCatalogItem> _resolveMatchedVariants(
+    VehicleIdentificationResult result,
+    List<VehicleCatalogItem> allCatalogs,
+  ) {
+    if (result.matchedCatalogs.isNotEmpty) {
+      return result.matchedCatalogs;
+    }
+    final prediction = result.prediction;
+    if (prediction == null) return const [];
+    final targetLabel = prediction.label.toLowerCase();
+    final byVision = allCatalogs
+        .where((c) => c.visionClassName?.toLowerCase() == targetLabel)
+        .toList(growable: false);
+    if (byVision.isNotEmpty) return byVision;
+
+    return allCatalogs
+        .where(
+          (c) =>
+              c.brand.toLowerCase() == prediction.brand.toLowerCase() &&
+              c.model.toLowerCase() == prediction.model.toLowerCase(),
+        )
+        .toList(growable: false);
+  }
+
+  Future<void> _handleSelectLowConfidenceCandidate(
+    VehiclePredictionCandidate candidate,
+    VehicleIdentificationResult result,
+  ) async {
+    final provider = context.read<VehiclesProvider>();
+    final targetLabel = candidate.label.toLowerCase();
+
+    var filtered = result.matchedCatalogs
+        .where((c) => c.visionClassName?.toLowerCase() == targetLabel)
+        .toList(growable: false);
+
+    if (filtered.isEmpty) {
+      filtered = provider.catalogs
+          .where(
+            (c) =>
+                c.visionClassName?.toLowerCase() == targetLabel ||
+                (c.brand.toLowerCase() == candidate.brand.toLowerCase() &&
+                    c.model.toLowerCase() == candidate.model.toLowerCase()),
+          )
+          .toList(growable: false);
+    }
+
+    if (filtered.isNotEmpty) {
+      setState(() {
+        _selectedLowConfidenceCandidate = candidate;
+        _candidateCatalogVariants = filtered;
+        _selectedBrand = candidate.brand;
+        if (filtered.length == 1) {
+          _selectedCatalog = filtered.first;
+          _catalogAutocompleteController.text = filtered.first.displayName;
+        } else if (_selectedCatalog != null &&
+            !filtered.any((c) => c.id == _selectedCatalog!.id)) {
+          _selectedCatalog = null;
+          _catalogAutocompleteController.clear();
+        }
+        _catalogValidationError = null;
+      });
+      return;
+    }
+
+    setState(() {
+      _selectedLowConfidenceCandidate = candidate;
+      _selectedBrand = candidate.brand;
+      _catalogAutocompleteController.clear();
+      _isLoadingCandidateVariants = true;
+      _candidateCatalogVariants = const [];
+      _catalogValidationError = null;
+    });
+
+    final fetched = await provider.fetchVehicleCatalogs(
+      visionClassName: candidate.label,
+    );
+    if (!mounted) return;
+    setState(() {
+      _isLoadingCandidateVariants = false;
+      _candidateCatalogVariants = fetched;
+      if (fetched.length == 1) {
+        _selectedCatalog = fetched.first;
+        _catalogAutocompleteController.text = fetched.first.displayName;
+      } else {
+        _selectedCatalog = null;
+        _catalogAutocompleteController.clear();
+      }
+    });
+  }
+
+  void _resetScan() {
+    final wasMatched = _scanResult?.isMatched ?? false;
+    setState(() {
+      _selectedPhotoBytes = null;
+      _isIdentifying = false;
+      _scanResult = null;
+      _identifyError = null;
+      _selectedLowConfidenceCandidate = null;
+      _candidateCatalogVariants = const [];
+      _isLoadingCandidateVariants = false;
+      if (wasMatched) {
+        _selectedCatalog = null;
+        _selectedBrand = null;
+        _catalogAutocompleteController.clear();
+        _catalogValidationError = null;
+      }
+    });
+  }
+
+  void _selectCatalogItem(VehicleCatalogItem item) {
+    setState(() {
+      _selectedCatalog = item;
+      _selectedBrand = item.brand;
+      _catalogAutocompleteController.text = item.displayName;
+      _catalogAutocompleteController.selection = TextSelection.collapsed(
+        offset: item.displayName.length,
+      );
+      _catalogValidationError = null;
+    });
   }
 
   Future<void> _selectDate(BuildContext context) async {
@@ -305,28 +461,38 @@ class _ManualFormTabState extends State<_ManualFormTab>
   }
 
   Future<void> _submit() async {
+    final catalog = _selectedCatalog;
+    if (catalog == null) {
+      setState(() {
+        _catalogValidationError =
+            'Pilih kendaraan dari katalog resmi atau scan foto terlebih dahulu.';
+      });
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Pilih model & varian dari katalog resmi atau gunakan Kode VIN.',
+            ),
+          ),
+        );
+      return;
+    }
+
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
     final provider = context.read<VehiclesProvider>();
     final reminder = context.read<ReminderProvider>();
     final year = int.parse(_yearController.text.trim());
-    final cc = _ccController.text.trim().isEmpty
-        ? null
-        : int.tryParse(_ccController.text.trim());
     final odometer = _odometerController.text.trim().isEmpty
         ? null
         : double.tryParse(_odometerController.text.trim());
 
     try {
-      await provider.addVehicle(
+      await provider.createVehicleFromCatalog(
+        catalogId: catalog.id,
         licensePlate: _plateController.text.trim(),
-        brand: _brandController.text.trim(),
-        model: _modelController.text.trim(),
         year: year,
-        vin: _vinController.text.trim().isEmpty
-            ? null
-            : _vinController.text.trim(),
-        engineCapacityCc: cc,
         currentOdometerKm: odometer,
       );
 
@@ -352,7 +518,17 @@ class _ManualFormTabState extends State<_ManualFormTab>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final isSubmitting = context.watch<VehiclesProvider>().isSubmitting;
+    final provider = context.watch<VehiclesProvider>();
+    final catalogs = provider.catalogs;
+    final brands = provider.catalogBrands;
+    final isSubmitting = provider.isSubmitting;
+
+    final effectiveBrand =
+        (_selectedBrand != null && brands.contains(_selectedBrand))
+            ? _selectedBrand
+            : null;
+    final isMatchedAutoLocked =
+        (_scanResult?.isMatched ?? false) && _selectedCatalog != null;
 
     return Column(
       children: [
@@ -367,144 +543,174 @@ class _ManualFormTabState extends State<_ManualFormTab>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (_showAutoFillBanner && _appliedDraft != null) ...[
-                    _AutoFillBanner(
-                      draft: _appliedDraft!,
-                      onDismiss: () {
-                        setState(() => _showAutoFillBanner = false);
-                      },
+                  _buildAiScanSection(provider),
+                  if (!isMatchedAutoLocked) ...[
+                    const SizedBox(height: 18),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        _buildLabel('Pilih dari Katalog Resmi'),
+                        if (catalogs.isEmpty && !provider.isLoadingCatalogs)
+                          TextButton.icon(
+                            onPressed: () =>
+                                provider.fetchVehicleCatalogs(forceRefresh: true),
+                            icon: const Icon(Icons.refresh, size: 16),
+                            label: const Text('Muat Ulang'),
+                          ),
+                      ],
                     ),
-                    const SizedBox(height: 16),
-                  ],
-                  _buildLabel(
-                    'Pilih Cepat Preset Mobil (Opsional)',
-                    requiredField: false,
-                  ),
-                  const SizedBox(height: 8),
-                  Autocomplete<Map<String, String>>(
-                    displayStringForOption: (option) => option['full']!,
-                    optionsBuilder: (textEditingValue) {
-                      if (textEditingValue.text.isEmpty) {
-                        return _presetCars;
-                      }
-                      return _presetCars.where((option) {
-                        return option['full']!.toLowerCase().contains(
-                          textEditingValue.text.toLowerCase(),
-                        );
-                      });
-                    },
-                    onSelected: (selection) {
-                      setState(() {
-                        _brandController.text = selection['brand']!;
-                        _modelController.text = selection['model']!;
-                        _yearController.text = selection['year']!;
-                      });
-                    },
-                    fieldViewBuilder:
-                        (context, textController, focusNode, onSubmitted) {
-                          return TextField(
-                            controller: textController,
-                            focusNode: focusNode,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontFamily: 'Manrope',
-                              color: AppColors.black,
-                            ),
-                            decoration: _buildInputDecoration(
-                              'Ketik atau pilih preset (Cth: Honda Brio 2023)...',
-                            ),
-                          );
+                    const SizedBox(height: 8),
+                    if (provider.isLoadingCatalogs) ...[
+                      const LinearProgressIndicator(minHeight: 2),
+                      const SizedBox(height: 10),
+                    ],
+                    if (!provider.isLoadingCatalogs && catalogs.isEmpty)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF2F2F7),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppColors.border),
+                        ),
+                        child: const Text(
+                          'Daftar katalog belum tersedia saat ini. Periksa koneksi server atau gunakan tab Kode VIN.',
+                          style: TextStyle(
+                            fontFamily: 'Manrope',
+                            fontSize: 12,
+                            color: AppColors.secondary,
+                          ),
+                        ),
+                      )
+                    else ...[
+                      DropdownButtonFormField<String>(
+                        key: ValueKey('catalog_brand_$effectiveBrand'),
+                        initialValue: effectiveBrand,
+                        isExpanded: true,
+                        decoration:
+                            _buildInputDecoration('Pilih Merek Kendaraan'),
+                        items: brands
+                            .map(
+                              (brand) => DropdownMenuItem<String>(
+                                value: brand,
+                                child: Text(
+                                  brand,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            )
+                            .toList(growable: false),
+                        onChanged: (value) {
+                          setState(() {
+                            _selectedBrand = value;
+                            if (_selectedCatalog != null &&
+                                _selectedCatalog!.brand != value) {
+                              _selectedCatalog = null;
+                              _catalogAutocompleteController.clear();
+                            }
+                            _catalogValidationError = null;
+                          });
                         },
-                  ),
-                  const SizedBox(height: 18),
-                  _buildLabel('Plat Nomor'),
-                  const SizedBox(height: 8),
-                  TextFormField(
-                    controller: _plateController,
-                    textCapitalization: TextCapitalization.characters,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontFamily: 'Manrope',
-                      color: AppColors.black,
-                    ),
-                    decoration: _buildInputDecoration('Contoh: B 1234 OBD'),
-                    validator: (v) {
-                      final trimmed = v?.trim() ?? '';
-                      if (trimmed.isEmpty) return 'Plat nomor wajib diisi';
-                      if (trimmed.length > 30) return 'Maksimal 30 karakter';
-                      return null;
-                    },
-                  ),
-                  const SizedBox(height: 18),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            _buildLabel('Merek'),
-                            const SizedBox(height: 8),
-                            TextFormField(
-                              controller: _brandController,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontFamily: 'Manrope',
-                                color: AppColors.black,
-                              ),
-                              decoration: _buildInputDecoration(
-                                'Toyota / Honda...',
-                              ),
-                              validator: (v) => (v == null || v.trim().isEmpty)
-                                  ? 'Merek wajib diisi'
-                                  : null,
-                            ),
-                          ],
-                        ),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            _buildLabel('Model'),
-                            const SizedBox(height: 8),
-                            TextFormField(
-                              controller: _modelController,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontFamily: 'Manrope',
-                                color: AppColors.black,
-                              ),
-                              decoration: _buildInputDecoration(
-                                'Avanza / Brio...',
-                              ),
-                              validator: (v) => (v == null || v.trim().isEmpty)
-                                  ? 'Model wajib diisi'
-                                  : null,
-                            ),
-                          ],
-                        ),
+                      const SizedBox(height: 10),
+                      _buildCatalogAutocompleteField(
+                        catalogs: catalogs,
+                        effectiveBrand: effectiveBrand,
                       ),
                     ],
+                  ],
+                  if (_catalogValidationError != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      _catalogValidationError!,
+                      style: const TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.anomali,
+                      ),
+                    ),
+                  ],
+                  if (_selectedCatalog != null) ...[
+                    const SizedBox(height: 14),
+                    _LockedCatalogSpecCard(
+                      catalog: _selectedCatalog!,
+                      badgeText: isMatchedAutoLocked
+                          ? 'Otomatis dari Katalog AI Vision'
+                          : 'Spesifikasi Terkunci (Katalog Resmi)',
+                      onReset: isMatchedAutoLocked
+                          ? null
+                          : () {
+                              setState(() {
+                                _selectedCatalog = null;
+                                _catalogAutocompleteController.clear();
+                              });
+                            },
+                    ),
+                  ],
+                  if (!isMatchedAutoLocked) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: widget.onSwitchToVinTab,
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 4,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(
+                          Icons.qr_code_2_outlined,
+                          size: 16,
+                          color: AppColors.blue,
+                        ),
+                        label: const Text(
+                          'Mobil belum ada di daftar? Gunakan Kode VIN',
+                          style: TextStyle(
+                            fontFamily: 'Manrope',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.blue,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  _buildLabel('Plat Nomor'),
+                  const SizedBox(height: 6),
+                  TextFormField(
+                    key: const Key('catalog_plate_input'),
+                    controller: _plateController,
+                    textCapitalization: TextCapitalization.characters,
+                    validator: (v) =>
+                        (v == null || v.trim().isEmpty)
+                            ? 'Plat nomor wajib diisi'
+                            : null,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AppColors.black,
+                      fontFamily: 'Manrope',
+                    ),
+                    decoration: _buildInputDecoration('Contoh: B 1234 OBD'),
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 14),
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             _buildLabel('Tahun'),
-                            const SizedBox(height: 8),
+                            const SizedBox(height: 6),
                             TextFormField(
+                              key: const Key('catalog_year_input'),
                               controller: _yearController,
                               keyboardType: TextInputType.number,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontFamily: 'Manrope',
-                                color: AppColors.black,
-                              ),
-                              decoration: _buildInputDecoration('2022'),
                               validator: (v) {
                                 final parsed = int.tryParse(v?.trim() ?? '');
                                 if (parsed == null ||
@@ -514,6 +720,12 @@ class _ManualFormTabState extends State<_ManualFormTab>
                                 }
                                 return null;
                               },
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: AppColors.black,
+                                fontFamily: 'Manrope',
+                              ),
+                              decoration: _buildInputDecoration('2022'),
                             ),
                           ],
                         ),
@@ -523,100 +735,51 @@ class _ManualFormTabState extends State<_ManualFormTab>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            _buildLabel('Kapasitas (cc)', requiredField: false),
-                            const SizedBox(height: 8),
+                            _buildLabel('Odometer (km)', requiredField: false),
+                            const SizedBox(height: 6),
                             TextFormField(
-                              controller: _ccController,
+                              key: const Key('catalog_odometer_input'),
+                              controller: _odometerController,
                               keyboardType: TextInputType.number,
                               style: const TextStyle(
                                 fontSize: 13,
-                                fontFamily: 'Manrope',
                                 color: AppColors.black,
+                                fontFamily: 'Manrope',
                               ),
-                              decoration: _buildInputDecoration('1500'),
-                              validator: (v) {
-                                final raw = v?.trim() ?? '';
-                                if (raw.isEmpty) return null;
-                                final parsed = int.tryParse(raw);
-                                if (parsed == null ||
-                                    parsed < 100 ||
-                                    parsed > 15000) {
-                                  return '100-15000 cc';
-                                }
-                                return null;
-                              },
+                              decoration: _buildInputDecoration('Contoh: 15000'),
                             ),
                           ],
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 18),
-                  _buildLabel('Odometer (km)', requiredField: false),
-                  const SizedBox(height: 8),
-                  TextFormField(
-                    controller: _odometerController,
-                    keyboardType: TextInputType.number,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontFamily: 'Manrope',
-                      color: AppColors.black,
-                    ),
-                    decoration: _buildInputDecoration('Contoh: 15000'),
-                    validator: (v) {
-                      final raw = v?.trim() ?? '';
-                      if (raw.isEmpty) return null;
-                      final parsed = double.tryParse(raw);
-                      if (parsed == null || parsed < 0) return 'Odometer >= 0';
-                      return null;
-                    },
-                  ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 14),
                   _buildLabel(
-                    'Nomor Rangka / VIN (Opsional)',
+                    'Tanggal Terakhir Ganti Oli / Servis',
                     requiredField: false,
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   TextFormField(
-                    controller: _vinController,
-                    textCapitalization: TextCapitalization.characters,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontFamily: 'Manrope',
-                      color: AppColors.black,
-                    ),
-                    decoration: _buildInputDecoration(
-                      'Contoh: MHKA4DA2J00000099',
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  _buildLabel(
-                    'Terakhir Ganti Oli (Opsional)',
-                    requiredField: false,
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
                     controller: _dateController,
                     readOnly: true,
                     onTap: () => _selectDate(context),
                     style: const TextStyle(
                       fontSize: 13,
-                      fontFamily: 'Manrope',
                       color: AppColors.black,
+                      fontFamily: 'Manrope',
                     ),
-                    decoration: _buildInputDecoration('Pilih Tanggal...')
-                        .copyWith(
-                          suffixIcon: const Icon(
-                            Icons.calendar_today_outlined,
-                            size: 18,
-                            color: AppColors.secondary,
-                          ),
-                        ),
+                    decoration: _buildInputDecoration('Pilih Tanggal...').copyWith(
+                      suffixIcon: const Icon(
+                        Icons.calendar_today_outlined,
+                        color: AppColors.black,
+                        size: 18,
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 20),
                   Center(
-                    child: TextButton(
-                      onPressed: () {
+                    child: GestureDetector(
+                      onTap: () {
                         showDialog(
                           context: context,
                           builder: (context) => const DialogDaftarkanMobil(),
@@ -639,1088 +802,1664 @@ class _ManualFormTabState extends State<_ManualFormTab>
             ),
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.screenPadding,
-            0,
-            AppSpacing.screenPadding,
-            AppSpacing.screenPadding,
-          ),
-          child: SizedBox(
-            width: double.infinity,
-            height: 50,
-            child: ElevatedButton(
-              onPressed: isSubmitting ? null : _submit,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: Colors.white,
-                elevation: 0,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(25),
-                ),
-              ),
-              child: isSubmitting
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                      ),
-                    )
-                  : const Text(
-                      'Simpan Data',
-                      style: TextStyle(
-                        fontFamily: 'Manrope',
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-            ),
-          ),
-        ),
+        _buildSaveBottomBar(isSubmitting: isSubmitting, onPressed: _submit),
       ],
     );
   }
 
-  Widget _buildLabel(String text, {bool requiredField = true}) {
-    return RichText(
-      text: TextSpan(
-        text: text,
-        style: const TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.bold,
-          color: AppColors.black,
-          fontFamily: 'Manrope',
-        ),
-        children: [
-          if (requiredField)
-            const TextSpan(
-              text: ' *',
-              style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
+  Widget _buildCatalogAutocompleteField({
+    required List<VehicleCatalogItem> catalogs,
+    required String? effectiveBrand,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) => RawAutocomplete<VehicleCatalogItem>(
+        key: const Key('catalog_autocomplete'),
+        textEditingController: _catalogAutocompleteController,
+        focusNode: _catalogAutocompleteFocusNode,
+        displayStringForOption: (item) => item.displayName,
+        optionsBuilder: (textEditingValue) {
+          final rawQuery = textEditingValue.text.trim().toLowerCase();
+          final selectedLabel = _selectedCatalog?.displayName.toLowerCase();
+          final showAllForBrand =
+              rawQuery.isEmpty || (selectedLabel != null && rawQuery == selectedLabel);
+
+          final tokens = showAllForBrand
+              ? const <String>[]
+              : rawQuery
+                  .split(RegExp(r'\s+'))
+                  .where((t) => t.isNotEmpty)
+                  .toList(growable: false);
+
+          return catalogs.where((item) {
+            if (effectiveBrand != null && item.brand != effectiveBrand) {
+              return false;
+            }
+            if (tokens.isEmpty) {
+              return true;
+            }
+            final haystack =
+                '${item.brand} ${item.model} ${item.variant} ${item.engineCapacityCc} ${item.fuelTypeLabel} ${item.transmission ?? ''}'
+                    .toLowerCase();
+            return tokens.every(haystack.contains);
+          });
+        },
+        onSelected: (picked) {
+          _selectCatalogItem(picked);
+          _catalogAutocompleteFocusNode.unfocus();
+        },
+        fieldViewBuilder: (
+          context,
+          textController,
+          focusNode,
+          onFieldSubmitted,
+        ) {
+          final hasText = textController.text.trim().isNotEmpty;
+          return TextField(
+            key: const Key('catalog_autocomplete_input'),
+            controller: textController,
+            focusNode: focusNode,
+            onSubmitted: (_) => onFieldSubmitted(),
+            onChanged: (value) {
+              final cleaned = value.trim().toLowerCase();
+              if (_selectedCatalog != null &&
+                  cleaned != _selectedCatalog!.displayName.toLowerCase()) {
+                setState(() {
+                  _selectedCatalog = null;
+                });
+              } else {
+                setState(() {});
+              }
+            },
+            style: const TextStyle(
+              fontSize: 13,
+              color: AppColors.black,
+              fontFamily: 'Manrope',
             ),
-        ],
-      ),
-    );
-  }
-
-  InputDecoration _buildInputDecoration(String hint) {
-    return InputDecoration(
-      hintText: hint,
-      hintStyle: const TextStyle(
-        fontSize: 13,
-        color: Color(0xFF9E9E9E),
-        fontFamily: 'Manrope',
-      ),
-      filled: true,
-      fillColor: const Color(0xFFF2F2F7),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(8),
-        borderSide: BorderSide.none,
-      ),
-    );
-  }
-}
-
-class _AutoFillBanner extends StatelessWidget {
-  const _AutoFillBanner({required this.draft, required this.onDismiss});
-
-  final _VehicleAutoFillDraft draft;
-  final VoidCallback onDismiss;
-
-  @override
-  Widget build(BuildContext context) {
-    final pct = draft.confidence != null
-        ? ' (${(draft.confidence! * 100).round()}%)'
-        : '';
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: AppColors.success.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.success.withValues(alpha: 0.35)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Padding(
-            padding: EdgeInsets.only(top: 2),
-            child: Icon(Icons.auto_awesome, size: 18, color: AppColors.success),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Data diisi dari foto: ${draft.brand} ${draft.model}$pct',
-                  style: const TextStyle(
-                    fontFamily: 'Manrope',
-                    fontSize: 13,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.primary,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '${draft.sourceLabel}. Lengkapi Plat Nomor & Tahun produksi, seluruh kolom tetap dapat diedit.',
-                  style: const TextStyle(
-                    fontFamily: 'Manrope',
-                    fontSize: 11.5,
-                    color: AppColors.secondary,
-                    height: 1.4,
-                  ),
-                ),
-              ],
+            decoration: _buildInputDecoration(
+              effectiveBrand == null
+                  ? 'Ketik merek, model, atau varian (mis. Avanza, Brio)'
+                  : 'Ketik atau pilih model & varian $effectiveBrand',
+            ).copyWith(
+              prefixIcon: const Icon(
+                Icons.search,
+                size: 18,
+                color: AppColors.secondary,
+              ),
+              suffixIcon: hasText
+                  ? IconButton(
+                      key: const Key('catalog_autocomplete_clear'),
+                      icon: const Icon(Icons.close, size: 16),
+                      onPressed: () {
+                        textController.clear();
+                        setState(() {
+                          _selectedCatalog = null;
+                          _catalogValidationError = null;
+                        });
+                        focusNode.requestFocus();
+                      },
+                    )
+                  : IconButton(
+                      icon: const Icon(
+                        Icons.arrow_drop_down,
+                        color: AppColors.secondary,
+                      ),
+                      onPressed: () {
+                        if (focusNode.hasFocus) {
+                          // Re-trigger options if already focused
+                          textController.value = textController.value;
+                        } else {
+                          focusNode.requestFocus();
+                        }
+                      },
+                    ),
             ),
-          ),
-          IconButton(
-            onPressed: onDismiss,
-            icon: const Icon(Icons.close, size: 18, color: AppColors.secondary),
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-            tooltip: 'Tutup info auto-fill',
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ScanFotoTab extends StatefulWidget {
-  const _ScanFotoTab({
-    this.imagePickerOverride,
-    required this.onApplyDraft,
-    required this.onSwitchToManual,
-  });
-
-  final VehicleImagePicker? imagePickerOverride;
-  final void Function({
-    required String brand,
-    required String model,
-    int? engineCapacityCc,
-    required String sourceLabel,
-    double? confidence,
-  })
-  onApplyDraft;
-  final VoidCallback onSwitchToManual;
-
-  @override
-  State<_ScanFotoTab> createState() => _ScanFotoTabState();
-}
-
-class _ScanFotoTabState extends State<_ScanFotoTab>
-    with AutomaticKeepAliveClientMixin {
-  static const List<String> _supportedModels = [
-    'Gran Max',
-    'Brio',
-    'Creta',
-    'Avanza G',
-    'Kijang Innova',
-  ];
-
-  final ImagePicker _picker = ImagePicker();
-
-  Uint8List? _selectedBytes;
-  bool _isAnalyzing = false;
-  VehicleIdentificationResult? _result;
-  String? _errorMessage;
-
-  @override
-  bool get wantKeepAlive => true;
-
-  Future<PickedVehiclePhoto?> _pickImage(ImageSource source) async {
-    if (widget.imagePickerOverride != null) {
-      return widget.imagePickerOverride!(source);
-    }
-
-    final file = await _picker.pickImage(
-      source: source,
-      maxWidth: 1024,
-      imageQuality: 85,
-    );
-    if (file == null) return null;
-
-    final bytes = await file.readAsBytes();
-    final filename = file.name.trim().isNotEmpty
-        ? file.name.trim()
-        : 'vehicle.jpg';
-    return PickedVehiclePhoto(
-      bytes: bytes,
-      filename: filename,
-      mimeType: _resolveMimeType(file.mimeType, filename),
-    );
-  }
-
-  String _resolveMimeType(String? rawMime, String filename) {
-    final trimmed = rawMime?.trim().toLowerCase() ?? '';
-    if (trimmed == 'image/jpeg' ||
-        trimmed == 'image/png' ||
-        trimmed == 'image/webp') {
-      return trimmed;
-    }
-    final lower = filename.toLowerCase();
-    if (lower.endsWith('.png')) return 'image/png';
-    if (lower.endsWith('.webp')) return 'image/webp';
-    return 'image/jpeg';
-  }
-
-  Future<void> _handlePickAndIdentify(ImageSource source) async {
-    if (_isAnalyzing) return;
-
-    PickedVehiclePhoto? picked;
-    try {
-      picked = await _pickImage(source);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _errorMessage = 'Kamera atau galeri tidak bisa dibuka. Periksa izin aplikasi di pengaturan perangkat.';
-      });
-      return;
-    }
-
-    if (picked == null || !mounted) {
-      return;
-    }
-
-    setState(() {
-      _selectedBytes = picked!.bytes;
-      _isAnalyzing = true;
-      _result = null;
-      _errorMessage = null;
-    });
-
-    final provider = context.read<VehiclesProvider>();
-    try {
-      final result = await provider.identifyVehicleFromPhoto(
-        bytes: picked.bytes,
-        filename: picked.filename,
-        mimeType: picked.mimeType,
-      );
-      if (!mounted) return;
-      setState(() {
-        _isAnalyzing = false;
-        _result = result;
-        _errorMessage = null;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _isAnalyzing = false;
-        _result = null;
-        // Pesan teknis (exception) tidak ditampilkan ke user.
-        _errorMessage = 'Foto belum bisa diproses. Periksa koneksi internet lalu coba lagi.';
-      });
-    }
-  }
-
-  void _resetToInitial() {
-    setState(() {
-      _selectedBytes = null;
-      _isAnalyzing = false;
-      _result = null;
-      _errorMessage = null;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-
-    if (_isAnalyzing && _selectedBytes != null) {
-      return _buildAnalyzingState();
-    }
-
-    if (_errorMessage != null) {
-      return _buildFailureState(
-        title: 'Foto Belum Bisa Diproses',
-        description: _errorMessage!,
-      );
-    }
-
-    final result = _result;
-    if (result != null && _selectedBytes != null) {
-      switch (result.status) {
-        case VehicleIdentificationStatus.matched:
-          if (result.prediction != null) {
-            return _buildMatchedState(result, result.prediction!);
-          }
-          return _buildFailureState(
-            title: 'Mobil Tidak Terlihat di Foto',
-            description: _noVehicleMessage(result.reason),
-            cardColor: const Color(0xFFFFF0EE),
           );
-        case VehicleIdentificationStatus.unsupportedVehicle:
-          return _buildUnsupportedState();
-        case VehicleIdentificationStatus.lowConfidence:
-          return _buildLowConfidenceState(result);
-        case VehicleIdentificationStatus.noVehicleDetected:
-          return _buildFailureState(
-            title: 'Mobil Tidak Terlihat di Foto',
-            description: _noVehicleMessage(result.reason),
-            cardColor: const Color(0xFFFFF0EE),
-          );
-      }
-    }
-
-    return _buildInitialState();
-  }
-
-  String _noVehicleMessage(String? reason) {
-    switch (reason) {
-      case 'too_small_or_low_conf':
-        return 'Mobil terlalu kecil atau kurang jelas di foto. Dekatkan kamera dari sudut serong depan dan pastikan cahayanya terang.';
-      case 'non_car_dominant':
-        return 'Ada objek lain (orang atau motor) yang lebih menonjol di foto. Pastikan seluruh bodi mobil terlihat dan terang.';
-      case 'not_a_car':
-      default:
-        return 'Pastikan seluruh bodi mobil terlihat jelas dan terang dari sudut serong depan.';
-    }
-  }
-
-  Widget _buildInitialState() {
-    return Column(
-      children: [
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(AppSpacing.screenPadding),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 28,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF2F2F7),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: AppColors.border, width: 1.5),
-                  ),
-                  child: Column(
-                    children: [
-                      Container(
-                        width: 72,
-                        height: 72,
-                        decoration: const BoxDecoration(
-                          color: AppColors.white,
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          Icons.photo_camera_outlined,
-                          size: 36,
-                          color: AppColors.primary,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      const Text(
-                        'Foto dari sudut serong depan agar seluruh bodi mobil terlihat jelas',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontFamily: 'Manrope',
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.primary,
-                          height: 1.4,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Pastikan cahaya cukup terang dan mobil tidak terpotong atau terhalang objek lain.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontFamily: 'Manrope',
-                          fontSize: 12.5,
-                          color: AppColors.secondary,
-                          height: 1.5,
-                        ),
-                      ),
-                    ],
-                  ),
+        },
+        optionsViewBuilder: (context, onSelected, options) {
+          final items = options.toList(growable: false);
+          return Align(
+            alignment: Alignment.topLeft,
+            child: Material(
+              elevation: 4,
+              borderRadius: BorderRadius.circular(10),
+              color: AppColors.white,
+              child: Container(
+                width: constraints.maxWidth,
+                constraints: const BoxConstraints(maxHeight: 220),
+                decoration: BoxDecoration(
+                  color: AppColors.white,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.border),
                 ),
-                const SizedBox(height: 20),
-                const Text(
-                  'Model yang bisa dikenali otomatis:',
-                  style: TextStyle(
-                    fontFamily: 'Manrope',
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.primary,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: _supportedModels
-                      .map(
-                        (model) => Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF2F2F7),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: AppColors.border),
-                          ),
-                          child: Text(
-                            model,
-                            style: const TextStyle(
-                              fontFamily: 'Manrope',
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.primary,
-                            ),
+                child: items.isEmpty
+                    ? const Padding(
+                        padding: EdgeInsets.all(14),
+                        child: Text(
+                          'Model/varian tidak ditemukan di katalog.',
+                          style: TextStyle(
+                            fontFamily: 'Manrope',
+                            fontSize: 12,
+                            color: AppColors.secondary,
                           ),
                         ),
                       )
-                      .toList(growable: false),
-                ),
-              ],
+                    : ListView.separated(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        shrinkWrap: true,
+                        itemCount: items.length,
+                        separatorBuilder: (_, _) =>
+                            const Divider(height: 1, color: AppColors.border),
+                        itemBuilder: (context, index) {
+                          final item = items[index];
+                          final isSelected = _selectedCatalog?.id == item.id;
+                          return InkWell(
+                            key: Key('catalog_option_${item.id}'),
+                            onTap: () => onSelected(item),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          item.displayName,
+                                          style: TextStyle(
+                                            fontFamily: 'Manrope',
+                                            fontSize: 13,
+                                            fontWeight: isSelected
+                                                ? FontWeight.w800
+                                                : FontWeight.w600,
+                                            color: AppColors.primary,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          item.variantDetailLabel,
+                                          style: const TextStyle(
+                                            fontFamily: 'Manrope',
+                                            fontSize: 11.5,
+                                            color: AppColors.secondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  if (isSelected)
+                                    const Icon(
+                                      Icons.check,
+                                      size: 16,
+                                      color: AppColors.success,
+                                    ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
             ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.screenPadding,
-            0,
-            AppSpacing.screenPadding,
-            AppSpacing.screenPadding,
-          ),
-          child: Column(
-            children: [
-              _primaryButton(
-                label: 'Ambil Foto (Kamera)',
-                icon: Icons.camera_alt_outlined,
-                onPressed: () => _handlePickAndIdentify(ImageSource.camera),
-              ),
-              const SizedBox(height: 10),
-              _outlinedButton(
-                label: 'Pilih dari Galeri',
-                icon: Icons.photo_library_outlined,
-                onPressed: () => _handlePickAndIdentify(ImageSource.gallery),
-              ),
-            ],
-          ),
-        ),
-      ],
+          );
+        },
+      ),
     );
   }
 
-  Widget _buildAnalyzingState() {
-    return Column(
-      children: [
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(AppSpacing.screenPadding),
-            child: Column(
+  Widget _buildAiScanSection(VehiclesProvider provider) {
+    if (_isIdentifying && _selectedPhotoBytes != null) {
+      return _ScanCardContainer(
+        backgroundColor: const Color(0xFFF2F2F7),
+        borderColor: AppColors.border,
+        child: Column(
+          children: [
+            _buildPhotoPreview(_selectedPhotoBytes!),
+            const SizedBox(height: 12),
+            const Row(
+              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Stack(
-                  alignment: Alignment.center,
+                SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: AppColors.primary,
+                  ),
+                ),
+                SizedBox(width: 10),
+                Text(
+                  'Mengidentifikasi kendaraan...',
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primary,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (_identifyError != null) {
+      return _ScanCardContainer(
+        backgroundColor: const Color(0xFFFFF0EE),
+        borderColor: AppColors.anomali.withValues(alpha: 0.35),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (_selectedPhotoBytes != null) ...[
+              _buildPhotoPreview(_selectedPhotoBytes!),
+              const SizedBox(height: 12),
+            ],
+            const Text(
+              'Foto Belum Bisa Diproses',
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 14,
+                fontWeight: FontWeight.bold,
+                color: AppColors.primary,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              _identifyError!,
+              style: const TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 12,
+                color: AppColors.secondary,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                OutlinedButton(
+                  onPressed: _resetScan,
+                  child: const Text('Foto Ulang'),
+                ),
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: widget.onSwitchToVinTab,
+                  child: const Text('Gunakan Kode VIN'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    final result = _scanResult;
+    if (result != null && _selectedPhotoBytes != null) {
+      switch (result.status) {
+        case VehicleIdentificationStatus.matched:
+          if (result.prediction != null) {
+            return _buildAiMatchedCard(result, result.prediction!, provider);
+          }
+          return _buildAiNoVehicleCard(result.reason);
+        case VehicleIdentificationStatus.lowConfidence:
+          return _buildAiLowConfidenceCard(result);
+        case VehicleIdentificationStatus.unsupportedVehicle:
+          return _buildAiUnsupportedCard();
+        case VehicleIdentificationStatus.noVehicleDetected:
+          return _buildAiNoVehicleCard(result.reason);
+      }
+    }
+
+    // Initial AI Scan Box
+    return _ScanCardContainer(
+      backgroundColor: const Color(0xFFF2F2F7),
+      borderColor: AppColors.border,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.photo_camera_outlined, color: AppColors.primary, size: 20),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Scan Foto Mobil (Opsional)',
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Foto dari sudut serong depan agar AI langsung memfilter varian katalog resmi.',
+            style: TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 12,
+              color: AppColors.secondary,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: _supportedModels
+                .map(
+                  (model) => Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.white,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: Text(
+                      model,
+                      style: const TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  ),
+                )
+                .toList(growable: false),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: () => _handlePickAndIdentify(ImageSource.camera),
+                  icon: const Icon(Icons.camera_alt_outlined, size: 16),
+                  label: const Text(
+                    'Ambil Foto',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: AppColors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _handlePickAndIdentify(ImageSource.gallery),
+                  icon: const Icon(Icons.photo_library_outlined, size: 16),
+                  label: const Text(
+                    'Pilih Galeri',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.primary,
+                    backgroundColor: AppColors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAiMatchedCard(
+    VehicleIdentificationResult result,
+    VehiclePredictionCandidate prediction,
+    VehiclesProvider provider,
+  ) {
+    final autoCatalog =
+        _selectedCatalog ?? _pickAutoCatalogForMatched(result, provider.catalogs);
+    final pct = (prediction.confidence * 100).round();
+
+    return _ScanCardContainer(
+      backgroundColor: const Color(0xFFEAF7EF),
+      borderColor: AppColors.success.withValues(alpha: 0.4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildPhotoPreview(_selectedPhotoBytes!),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              const Icon(Icons.check_circle_outline, color: AppColors.success, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Terdeteksi: ${prediction.brand} ${prediction.model} ($pct%)',
+                  style: const TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: _resetScan,
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Text('Foto Ulang', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+          if (autoCatalog != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Otomatis menggunakan data katalog yang terhubung dengan label AI Vision (${prediction.label}). Lengkapi plat nomor dan tahun kendaraan.',
+              style: const TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 12,
+                color: AppColors.secondary,
+                height: 1.4,
+              ),
+            ),
+          ] else ...[
+            const SizedBox(height: 6),
+            const Text(
+              'Belum ada katalog aktif yang terhubung ke label AI Vision ini. Pilih dari katalog di bawah atau gunakan Kode VIN.',
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 12,
+                color: AppColors.secondary,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAiLowConfidenceCard(VehicleIdentificationResult result) {
+    final candidates = result.topCandidates.take(3).toList(growable: false);
+
+    return _ScanCardContainer(
+      backgroundColor: const Color(0xFFFFF5E5),
+      borderColor: AppColors.warning.withValues(alpha: 0.45),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildPhotoPreview(_selectedPhotoBytes!),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              const Icon(Icons.warning_amber_rounded, color: AppColors.warning, size: 20),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Keyakinan AI Rendah',
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: _resetScan,
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Text('Foto Ulang', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Sebaiknya foto ulang, atau ketuk kandidat untuk memfilter varian resmi di katalog.',
+            style: TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 12,
+              color: AppColors.secondary,
+              height: 1.4,
+            ),
+          ),
+          if (candidates.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: candidates.map((candidate) {
+                final pct = (candidate.confidence * 100).round();
+                final isSelected =
+                    _selectedLowConfidenceCandidate?.label == candidate.label;
+                return ChoiceChip(
+                  label: Text('${candidate.brand} ${candidate.model} ($pct%)'),
+                  selected: isSelected,
+                  onSelected: (_) =>
+                      _handleSelectLowConfidenceCandidate(candidate, result),
+                  selectedColor: AppColors.primary,
+                  backgroundColor: AppColors.white,
+                  labelStyle: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: isSelected ? AppColors.white : AppColors.primary,
+                  ),
+                );
+              }).toList(growable: false),
+            ),
+          ],
+          if (_selectedLowConfidenceCandidate != null) ...[
+            const SizedBox(height: 10),
+            if (_isLoadingCandidateVariants)
+              const LinearProgressIndicator(minHeight: 2)
+            else if (_candidateCatalogVariants.isNotEmpty) ...[
+              Text(
+                'Varian katalog untuk ${_selectedLowConfidenceCandidate!.brand} ${_selectedLowConfidenceCandidate!.model}:',
+                style: const TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.primary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              ..._candidateCatalogVariants.map(_buildVariantOptionTile),
+            ] else
+              const Text(
+                'Varian untuk kandidat ini tidak ditemukan di katalog aktif. Pilih dari katalog lengkap di bawah atau gunakan Kode VIN.',
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 11.5,
+                  color: AppColors.secondary,
+                ),
+              ),
+          ],
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: widget.onSwitchToVinTab,
+              child: const Text('Gunakan Kode VIN'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAiUnsupportedCard() {
+    return _ScanCardContainer(
+      backgroundColor: const Color(0xFFEDF4FF),
+      borderColor: AppColors.blueAccent.withValues(alpha: 0.4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildPhotoPreview(_selectedPhotoBytes!),
+          const SizedBox(height: 12),
+          const Row(
+            children: [
+              Icon(Icons.info_outline, color: AppColors.blueAccent, size: 20),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Mobil Ini Belum Bisa Dikenali Otomatis',
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Model belum termasuk 5 kelas AI Vision (${_supportedModels.join(', ')}). Pilih dari Katalog Resmi di bawah atau gunakan Kode VIN.',
+            style: const TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 12,
+              color: AppColors.secondary,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              ElevatedButton(
+                onPressed: widget.onSwitchToVinTab,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: AppColors.white,
+                  elevation: 0,
+                ),
+                child: const Text('Gunakan Kode VIN'),
+              ),
+              OutlinedButton(
+                onPressed: _resetScan,
+                child: const Text('Foto Ulang'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAiNoVehicleCard(String? reason) {
+    final description = switch (reason) {
+      'too_small_or_low_conf' =>
+        'Mobil terlalu kecil atau kurang jelas di foto. Dekatkan kamera dari sudut serong depan dan pastikan cahayanya terang.',
+      'non_car_dominant' =>
+        'Ada objek lain (orang atau motor) yang lebih menonjol di foto. Pastikan seluruh bodi mobil terlihat dan terang.',
+      _ => 'Pastikan seluruh bodi mobil terlihat jelas dan terang dari sudut serong depan.',
+    };
+
+    return _ScanCardContainer(
+      backgroundColor: const Color(0xFFFFF0EE),
+      borderColor: AppColors.anomali.withValues(alpha: 0.35),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildPhotoPreview(_selectedPhotoBytes!),
+          const SizedBox(height: 12),
+          const Row(
+            children: [
+              Icon(Icons.error_outline, color: AppColors.anomali, size: 20),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Mobil Tidak Terlihat di Foto',
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            description,
+            style: const TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 12,
+              color: AppColors.secondary,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              ElevatedButton(
+                onPressed: _resetScan,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: AppColors.white,
+                  elevation: 0,
+                ),
+                child: const Text('Foto Ulang'),
+              ),
+              const SizedBox(width: 8),
+              TextButton(
+                onPressed: widget.onSwitchToVinTab,
+                child: const Text('Gunakan Kode VIN'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVariantOptionTile(VehicleCatalogItem item) {
+    final isSelected = _selectedCatalog?.id == item.id;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: InkWell(
+        key: Key('ai_variant_${item.id}'),
+        onTap: () => _selectCatalogItem(item),
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: isSelected ? AppColors.primary : AppColors.white,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isSelected ? AppColors.primary : AppColors.border,
+            ),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _buildPhotoPreview(_selectedBytes!),
-                    Positioned.fill(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(16),
-                        child: Container(
-                          color: Colors.black.withValues(alpha: 0.35),
-                          child: const Center(
-                            child: CircularProgressIndicator(
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
+                    Text(
+                      item.displayName,
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.bold,
+                        color: isSelected ? AppColors.white : AppColors.primary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      item.variantDetailLabel,
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 11.5,
+                        color: isSelected
+                            ? Colors.white.withValues(alpha: 0.85)
+                            : AppColors.secondary,
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 18),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF2F2F7),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: AppColors.border),
-                  ),
-                  child: const Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Sedang mengenali mobil...',
-                        style: TextStyle(
-                          fontFamily: 'Manrope',
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.primary,
-                        ),
-                      ),
-                      SizedBox(height: 6),
-                      Text(
-                        'Mohon tunggu sebentar, kami sedang mencocokkan foto dengan model mobil.',
-                        style: TextStyle(
-                          fontFamily: 'Manrope',
-                          fontSize: 13,
-                          color: AppColors.secondary,
-                          height: 1.5,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.screenPadding,
-            0,
-            AppSpacing.screenPadding,
-            AppSpacing.screenPadding,
-          ),
-          child: _primaryButton(label: 'Memproses...', onPressed: null),
-        ),
-      ],
-    );
-  }
-
-  // Berhasil: tidak ada persentase, cukup "Mobil Dikenali".
-  Widget _buildMatchedState(
-    VehicleIdentificationResult result,
-    VehiclePredictionCandidate prediction,
-  ) {
-    return Column(
-      children: [
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(AppSpacing.screenPadding),
-            child: Column(
-              children: [
-                _buildPhotoPreview(_selectedBytes!),
-                const SizedBox(height: 18),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(16),
-                  decoration: _resultCardDecoration(const Color(0xFFEAF7EF)),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Row(
-                        children: [
-                          Icon(
-                            Icons.check_circle_outline,
-                            color: AppColors.success,
-                            size: 20,
-                          ),
-                          SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Mobil Dikenali',
-                              style: TextStyle(
-                                fontFamily: 'Manrope',
-                                fontSize: 15,
-                                fontWeight: FontWeight.bold,
-                                color: AppColors.primary,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Divider(
-                        height: 1,
-                        color: AppColors.success.withValues(alpha: 0.25),
-                      ),
-                      const SizedBox(height: 12),
-                      _specRow('Merek', prediction.brand),
-                      const SizedBox(height: 6),
-                      _specRow('Model', prediction.model),
-                      const SizedBox(height: 6),
-                      _specRow(
-                        'Kapasitas Mesin',
-                        prediction.suggestedEngineCapacityCc != null
-                            ? '${prediction.suggestedEngineCapacityCc} cc'
-                            : '-',
-                      ),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'Sudah sesuai? Lanjutkan untuk melengkapi data mobil.',
-                        style: TextStyle(
-                          fontFamily: 'Manrope',
-                          fontSize: 12,
-                          color: AppColors.secondary,
-                          height: 1.4,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.screenPadding,
-            0,
-            AppSpacing.screenPadding,
-            AppSpacing.screenPadding,
-          ),
-          child: Column(
-            children: [
-              _primaryButton(
-                label: 'Lanjutkan',
-                onPressed: () {
-                  widget.onApplyDraft(
-                    brand: prediction.brand,
-                    model: prediction.model,
-                    engineCapacityCc: prediction.suggestedEngineCapacityCc,
-                    sourceLabel: 'Dikenali dari foto',
-                    confidence: prediction.confidence,
-                  );
-                },
               ),
-              const SizedBox(height: 10),
-              _outlinedButton(label: 'Foto Ulang', onPressed: _resetToInitial),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildUnsupportedState() {
-    return Column(
-      children: [
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(AppSpacing.screenPadding),
-            child: Column(
-              children: [
-                _buildPhotoPreview(_selectedBytes!),
-                const SizedBox(height: 18),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(16),
-                  decoration: _resultCardDecoration(const Color(0xFFEDF4FF)),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Row(
-                        children: [
-                          Icon(
-                            Icons.info_outline,
-                            color: AppColors.blueAccent,
-                            size: 20,
-                          ),
-                          SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Mobil Ini Belum Bisa Dikenali Otomatis',
-                              style: TextStyle(
-                                fontFamily: 'Manrope',
-                                fontSize: 15,
-                                fontWeight: FontWeight.bold,
-                                color: AppColors.primary,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        'Mobil terlihat di foto, tapi modelnya belum ada di daftar yang bisa dikenali (${_supportedModels.join(', ')}). Silakan isi data mobil secara manual.',
-                        style: const TextStyle(
-                          fontFamily: 'Manrope',
-                          fontSize: 13,
-                          color: AppColors.secondary,
-                          height: 1.5,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.screenPadding,
-            0,
-            AppSpacing.screenPadding,
-            AppSpacing.screenPadding,
-          ),
-          child: Column(
-            children: [
-              _primaryButton(
-                label: 'Isi Data Manual',
-                onPressed: widget.onSwitchToManual,
-              ),
-              const SizedBox(height: 10),
-              _outlinedButton(label: 'Foto Ulang', onPressed: _resetToInitial),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  // Foto kurang jelas: anjurkan foto ulang (tombol utama). Bila ternyata
-  // mobilnya memang salah satu saran, user bisa langsung menambahkannya.
-  Widget _buildLowConfidenceState(VehicleIdentificationResult result) {
-    final candidates = result.topCandidates.take(3).toList(growable: false);
-
-    return Column(
-      children: [
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(AppSpacing.screenPadding),
-            child: Column(
-              children: [
-                _buildPhotoPreview(_selectedBytes!),
-                const SizedBox(height: 18),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(16),
-                  decoration: _resultCardDecoration(const Color(0xFFFFF5E5)),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Icon(
-                            Icons.warning_amber_rounded,
-                            color: AppColors.warning,
-                            size: 22,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Foto Kurang Jelas',
-                              style: TextStyle(
-                                fontFamily: 'Manrope',
-                                fontSize: 15,
-                                fontWeight: FontWeight.bold,
-                                color: AppColors.primary,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      const Text(
-                        'Sebaiknya foto ulang dari sudut serong depan dengan cahaya yang terang.',
-                        style: TextStyle(
-                          fontFamily: 'Manrope',
-                          fontSize: 12,
-                          color: AppColors.secondary,
-                          height: 1.4,
-                        ),
-                      ),
-                      if (candidates.isNotEmpty) ...[
-                        const SizedBox(height: 14),
-                        const Text(
-                          'Kalau salah satu ini benar mobilmu, tambahkan:',
-                          style: TextStyle(
-                            fontFamily: 'Manrope',
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: AppColors.primary,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        ...candidates.map(
-                          (candidate) => Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(12),
-                              onTap: () {
-                                widget.onApplyDraft(
-                                  brand: candidate.brand,
-                                  model: candidate.model,
-                                  engineCapacityCc:
-                                      candidate.suggestedEngineCapacityCc,
-                                  sourceLabel: 'Dipilih dari saran',
-                                  confidence: candidate.confidence,
-                                );
-                              },
-                              child: Container(
-                                width: double.infinity,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 10,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AppColors.white,
-                                  borderRadius: BorderRadius.circular(12),
-                                  boxShadow: const [
-                                    BoxShadow(
-                                      color: Color(0x12000000),
-                                      blurRadius: 6,
-                                      offset: Offset(0, 2),
-                                    ),
-                                  ],
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            '${candidate.brand} ${candidate.model}',
-                                            style: const TextStyle(
-                                              fontFamily: 'Manrope',
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w700,
-                                              color: AppColors.primary,
-                                            ),
-                                          ),
-                                          if (candidate
-                                                  .suggestedEngineCapacityCc !=
-                                              null)
-                                            Text(
-                                              '${candidate.suggestedEngineCapacityCc} cc',
-                                              style: const TextStyle(
-                                                fontFamily: 'Manrope',
-                                                fontSize: 11.5,
-                                                color: AppColors.secondary,
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                        vertical: 6,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: AppColors.primary,
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                      child: const Text(
-                                        'Tambahkan',
-                                        style: TextStyle(
-                                          fontFamily: 'Manrope',
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: AppColors.white,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.screenPadding,
-            0,
-            AppSpacing.screenPadding,
-            AppSpacing.screenPadding,
-          ),
-          child: Column(
-            children: [
-              _primaryButton(label: 'Foto Ulang', onPressed: _resetToInitial),
-              const SizedBox(height: 10),
-              _outlinedButton(
-                label: 'Isi Data Manual',
-                onPressed: widget.onSwitchToManual,
+              Icon(
+                isSelected ? Icons.check_circle : Icons.radio_button_unchecked,
+                size: 18,
+                color: isSelected ? AppColors.white : AppColors.secondary,
               ),
             ],
           ),
         ),
-      ],
-    );
-  }
-
-  Widget _buildFailureState({
-    required String title,
-    required String description,
-    Color cardColor = AppColors.white,
-  }) {
-    return Column(
-      children: [
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(AppSpacing.screenPadding),
-            child: Column(
-              children: [
-                if (_selectedBytes != null) ...[
-                  _buildPhotoPreview(_selectedBytes!),
-                  const SizedBox(height: 18),
-                ],
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: cardColor,
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x14000000),
-                        blurRadius: 10,
-                        offset: Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Icon(
-                            Icons.error_outline,
-                            color: AppColors.anomali,
-                            size: 20,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              title,
-                              style: const TextStyle(
-                                fontFamily: 'Manrope',
-                                fontSize: 15,
-                                fontWeight: FontWeight.bold,
-                                color: AppColors.primary,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        description,
-                        style: const TextStyle(
-                          fontFamily: 'Manrope',
-                          fontSize: 13,
-                          color: AppColors.secondary,
-                          height: 1.5,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.screenPadding,
-            0,
-            AppSpacing.screenPadding,
-            AppSpacing.screenPadding,
-          ),
-          child: Column(
-            children: [
-              _primaryButton(label: 'Foto Ulang', onPressed: _resetToInitial),
-              const SizedBox(height: 10),
-              _outlinedButton(
-                label: 'Isi Data Manual',
-                onPressed: widget.onSwitchToManual,
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  BoxDecoration _resultCardDecoration(Color color) {
-    return BoxDecoration(
-      color: color,
-      borderRadius: BorderRadius.circular(16),
-      boxShadow: const [
-        BoxShadow(
-          color: Color(0x14000000),
-          blurRadius: 10,
-          offset: Offset(0, 4),
-        ),
-      ],
+      ),
     );
   }
 
   Widget _buildPhotoPreview(Uint8List bytes) {
     return ClipRRect(
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: BorderRadius.circular(12),
       child: Image.memory(
         bytes,
+        height: 150,
         width: double.infinity,
-        height: 200,
         fit: BoxFit.cover,
         errorBuilder: (_, _, _) => Container(
+          height: 120,
           width: double.infinity,
-          height: 200,
-          color: const Color(0xFFF2F2F7),
+          color: const Color(0xFFE5E5EA),
           alignment: Alignment.center,
           child: const Icon(
             Icons.directions_car_outlined,
-            size: 54,
+            size: 40,
             color: AppColors.secondary,
           ),
         ),
       ),
     );
   }
+}
 
-  Widget _specRow(String label, String value) {
-    return Row(
+class _VinFallbackTab extends StatefulWidget {
+  const _VinFallbackTab();
+
+  @override
+  State<_VinFallbackTab> createState() => _VinFallbackTabState();
+}
+
+class _VinFallbackTabState extends State<_VinFallbackTab>
+    with AutomaticKeepAliveClientMixin {
+  static final RegExp _forbiddenVinChars = RegExp(r'[IOQ]');
+
+  final _formKey = GlobalKey<FormState>();
+  final _vinController = TextEditingController();
+  final _plateController = TextEditingController();
+  final _yearController = TextEditingController();
+  final _odometerController = TextEditingController();
+  final _dateController = TextEditingController();
+
+  DateTime? _selectedOilDate;
+  VinDecodeResult? _decodedResult;
+  String? _vinActionError;
+  bool _isReadingObdVin = false;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  String get _normalizedVin => _vinController.text
+      .replaceAll(RegExp(r'[\s-]+'), '')
+      .toUpperCase();
+
+  @override
+  void dispose() {
+    _vinController.dispose();
+    _plateController.dispose();
+    _yearController.dispose();
+    _odometerController.dispose();
+    _dateController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _handleReadFromObd() async {
+    final obd = _maybeReadObdProvider(context);
+    if (obd == null || !obd.isConnected) {
+      setState(() {
+        _vinActionError =
+            'Hubungkan adapter OBD-II terlebih dahulu atau ketik 17 karakter VIN dari STNK.';
+      });
+      return;
+    }
+
+    setState(() {
+      _isReadingObdVin = true;
+      _vinActionError = null;
+    });
+
+    try {
+      final vin = await obd.readVin();
+      if (!mounted) return;
+
+      if (vin == null) {
+        setState(() {
+          _isReadingObdVin = false;
+          _vinActionError =
+              'ECU belum merespons VIN (Mode 09 02). Silakan ketik 17 karakter VIN dari STNK.';
+        });
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text(
+                'ECU tidak mengembalikan VIN Mode 09 02. Masukkan VIN dari STNK.',
+              ),
+            ),
+          );
+        return;
+      }
+
+      _vinController.value = TextEditingValue(
+        text: vin,
+        selection: TextSelection.collapsed(offset: vin.length),
+      );
+      setState(() {
+        _isReadingObdVin = false;
+      });
+      await _handleDecodeVin(vin);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isReadingObdVin = false;
+        _vinActionError =
+            'Gagal membaca VIN dari adapter OBD-II. Masukkan VIN secara manual.';
+      });
+    }
+  }
+
+  Future<void> _handleDecodeVin([String? explicitVin]) async {
+    final normalized = ObdVinParser.normalizeVin(explicitVin ?? _normalizedVin);
+    if (normalized == null) {
+      setState(() {
+        _decodedResult = null;
+        _vinActionError =
+            'VIN wajib tepat 17 karakter huruf/angka ISO 3779 (tanpa huruf I, O, Q).';
+      });
+      return;
+    }
+
+    setState(() {
+      _vinActionError = null;
+    });
+
+    try {
+      final result = await context.read<VehiclesProvider>().decodeVin(normalized);
+      if (!mounted) return;
+      setState(() {
+        _decodedResult = result;
+        _vinActionError = null;
+        if (result.decodedYear != null) {
+          _yearController.text = result.decodedYear.toString();
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _decodedResult = null;
+        _vinActionError = e.toString();
+      });
+    }
+  }
+
+  Future<void> _selectDate(BuildContext context) async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedOilDate ?? DateTime.now(),
+      firstDate: DateTime(2000),
+      lastDate: DateTime.now(),
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _selectedOilDate = picked;
+        _dateController.text = '${picked.day}/${picked.month}/${picked.year}';
+      });
+    }
+  }
+
+  Future<void> _submit() async {
+    final decoded = _decodedResult;
+    if (decoded == null || decoded.vin != _normalizedVin) {
+      return;
+    }
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    final provider = context.read<VehiclesProvider>();
+    final reminder = context.read<ReminderProvider>();
+    final year = int.parse(_yearController.text.trim());
+    final odometer = _odometerController.text.trim().isEmpty
+        ? null
+        : double.tryParse(_odometerController.text.trim());
+
+    try {
+      if (decoded.catalog != null) {
+        await provider.createVehicleFromCatalog(
+          catalogId: decoded.catalog!.id,
+          vin: decoded.vin,
+          licensePlate: _plateController.text.trim(),
+          year: year,
+          currentOdometerKm: odometer,
+        );
+      } else {
+        await provider.createVehicleFromVin(
+          vin: decoded.vin,
+          licensePlate: _plateController.text.trim(),
+          year: year,
+          currentOdometerKm: odometer,
+        );
+      }
+
+      if (_selectedOilDate != null) {
+        reminder.setLastServiceDate(_selectedOilDate!);
+      }
+
+      if (!mounted) return;
+      Navigator.pop(context);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              decoded.catalog != null
+                  ? 'Mobil berhasil didaftarkan ke garasi'
+                  : 'Mobil didaftarkan dan menunggu verifikasi katalog Admin',
+            ),
+          ),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('Gagal mendaftarkan mobil: $e')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final vehiclesProvider = context.watch<VehiclesProvider>();
+    final obd = _maybeWatchObdProvider(context);
+    final isObdConnected = obd?.isConnected ?? false;
+    final isDecoding = vehiclesProvider.isDecodingVin;
+    final isSubmitting = vehiclesProvider.isSubmitting;
+    final decodedMatchesCurrent =
+        _decodedResult != null && _decodedResult!.vin == _normalizedVin;
+    final canSave =
+        decodedMatchesCurrent &&
+        !isSubmitting &&
+        !isDecoding &&
+        !_isReadingObdVin;
+
+    return Column(
       children: [
-        SizedBox(
-          width: 120,
-          child: Text(
-            label,
-            style: const TextStyle(
-              fontFamily: 'Manrope',
-              fontSize: 13,
-              color: AppColors.secondary,
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.screenPadding,
+              vertical: 16,
+            ),
+            child: Form(
+              key: _formKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF2F2F7),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: const Text(
+                      'Jika mobil Anda belum ada di katalog resmi, gunakan 17 karakter Nomor Rangka (VIN) dari STNK atau baca otomatis langsung dari ECU OBD-II.',
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 12,
+                        color: AppColors.secondary,
+                        height: 1.45,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  _buildLabel('Nomor Rangka / VIN (17 Karakter)'),
+                  const SizedBox(height: 6),
+                  TextFormField(
+                    key: const Key('vin_input_field'),
+                    controller: _vinController,
+                    textCapitalization: TextCapitalization.characters,
+                    inputFormatters: [_VinTextInputFormatter()],
+                    onChanged: (raw) {
+                      final cleaned = raw
+                          .replaceAll(RegExp(r'[\s-]+'), '')
+                          .toUpperCase();
+                      setState(() {
+                        _vinActionError = null;
+                        if (_decodedResult != null &&
+                            _decodedResult!.vin != cleaned) {
+                          _decodedResult = null;
+                        }
+                      });
+                    },
+                    validator: (value) {
+                      final cleaned = (value ?? '')
+                          .replaceAll(RegExp(r'[\s-]+'), '')
+                          .toUpperCase();
+                      if (cleaned.isEmpty) {
+                        return 'VIN wajib diisi 17 karakter';
+                      }
+                      if (_forbiddenVinChars.hasMatch(cleaned)) {
+                        return 'VIN tidak boleh mengandung huruf I, O, atau Q';
+                      }
+                      if (ObdVinParser.normalizeVin(cleaned) == null) {
+                        return 'VIN wajib tepat 17 karakter alfanumerik ISO 3779';
+                      }
+                      return null;
+                    },
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.8,
+                      color: AppColors.black,
+                      fontFamily: 'Manrope',
+                    ),
+                    decoration: _buildInputDecoration('Contoh: MHKA4DA2J00000001')
+                        .copyWith(
+                          suffixText: '${_normalizedVin.length}/17',
+                          suffixStyle: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.secondary,
+                          ),
+                        ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          key: const Key('read_obd_vin_button'),
+                          onPressed:
+                              isObdConnected && !_isReadingObdVin && !isDecoding
+                                  ? _handleReadFromObd
+                                  : null,
+                          icon: _isReadingObdVin
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.usb_outlined, size: 17),
+                          label: Text(
+                            _isReadingObdVin
+                                ? 'Membaca ECU...'
+                                : 'Baca dari OBD-II (09 02)',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.primary,
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      ElevatedButton(
+                        key: const Key('decode_vin_button'),
+                        onPressed: isDecoding || _isReadingObdVin
+                            ? null
+                            : () => _handleDecodeVin(),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: AppColors.white,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        child: isDecoding
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                    Colors.white,
+                                  ),
+                                ),
+                              )
+                            : const Text(
+                                'Cek VIN',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                      ),
+                    ],
+                  ),
+                  if (!isObdConnected) ...[
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Hubungkan adapter OBD-II untuk baca otomatis, atau ketik 17 karakter VIN dari STNK.',
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 11,
+                        color: AppColors.secondary,
+                      ),
+                    ),
+                  ],
+                  if (_vinActionError != null) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFF0EE),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: AppColors.anomali.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Text(
+                        _vinActionError!,
+                        style: const TextStyle(
+                          fontFamily: 'Manrope',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.anomali,
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (decodedMatchesCurrent) ...[
+                    const SizedBox(height: 14),
+                    _VinDecodeResultCard(result: _decodedResult!),
+                  ],
+                  const SizedBox(height: 16),
+                  _buildLabel('Plat Nomor'),
+                  const SizedBox(height: 6),
+                  TextFormField(
+                    key: const Key('vin_plate_input'),
+                    controller: _plateController,
+                    textCapitalization: TextCapitalization.characters,
+                    validator: (v) =>
+                        (v == null || v.trim().isEmpty)
+                            ? 'Plat nomor wajib diisi'
+                            : null,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AppColors.black,
+                      fontFamily: 'Manrope',
+                    ),
+                    decoration: _buildInputDecoration('Contoh: B 1234 OBD'),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _buildLabel('Tahun'),
+                            const SizedBox(height: 6),
+                            TextFormField(
+                              key: const Key('vin_year_input'),
+                              controller: _yearController,
+                              keyboardType: TextInputType.number,
+                              validator: (v) {
+                                final parsed = int.tryParse(v?.trim() ?? '');
+                                if (parsed == null ||
+                                    parsed < 1980 ||
+                                    parsed > 2030) {
+                                  return 'Tahun 1980-2030';
+                                }
+                                return null;
+                              },
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: AppColors.black,
+                                fontFamily: 'Manrope',
+                              ),
+                              decoration: _buildInputDecoration('2022'),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _buildLabel('Odometer (km)', requiredField: false),
+                            const SizedBox(height: 6),
+                            TextFormField(
+                              key: const Key('vin_odometer_input'),
+                              controller: _odometerController,
+                              keyboardType: TextInputType.number,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: AppColors.black,
+                                fontFamily: 'Manrope',
+                              ),
+                              decoration: _buildInputDecoration('Contoh: 15000'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  _buildLabel(
+                    'Tanggal Terakhir Ganti Oli / Servis',
+                    requiredField: false,
+                  ),
+                  const SizedBox(height: 6),
+                  TextFormField(
+                    controller: _dateController,
+                    readOnly: true,
+                    onTap: () => _selectDate(context),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AppColors.black,
+                      fontFamily: 'Manrope',
+                    ),
+                    decoration: _buildInputDecoration('Pilih Tanggal...').copyWith(
+                      suffixIcon: const Icon(
+                        Icons.calendar_today_outlined,
+                        color: AppColors.black,
+                        size: 18,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
-        Expanded(
-          child: Text(
-            value,
-            style: const TextStyle(
-              fontFamily: 'Manrope',
-              fontSize: 13.5,
-              fontWeight: FontWeight.bold,
-              color: AppColors.primary,
-            ),
-          ),
+        _buildSaveBottomBar(
+          buttonKey: const Key('vin_save_button'),
+          isSubmitting: isSubmitting,
+          onPressed: canSave ? _submit : null,
         ),
       ],
     );
   }
+}
 
-  Widget _primaryButton({
-    required String label,
-    IconData? icon,
-    required VoidCallback? onPressed,
-  }) {
-    return SizedBox(
+class _VinTextInputFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final cleaned = newValue.text
+        .replaceAll(RegExp(r'[\s-]+'), '')
+        .toUpperCase();
+    final truncated = cleaned.length > 17 ? cleaned.substring(0, 17) : cleaned;
+    return TextEditingValue(
+      text: truncated,
+      selection: TextSelection.collapsed(offset: truncated.length),
+    );
+  }
+}
+
+class _ScanCardContainer extends StatelessWidget {
+  const _ScanCardContainer({
+    required this.backgroundColor,
+    required this.borderColor,
+    required this.child,
+  });
+
+  final Color backgroundColor;
+  final Color borderColor;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: borderColor, width: 1.2),
+      ),
+      child: child,
+    );
+  }
+}
+
+class _LockedCatalogSpecCard extends StatelessWidget {
+  const _LockedCatalogSpecCard({
+    required this.catalog,
+    required this.badgeText,
+    this.onReset,
+  });
+
+  final VehicleCatalogItem catalog;
+  final String badgeText;
+  final VoidCallback? onReset;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEAF7EF),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.success.withValues(alpha: 0.4)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.lock_outline, size: 16, color: AppColors.success),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  badgeText,
+                  style: const TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.success,
+                  ),
+                ),
+              ),
+              if (onReset != null)
+                GestureDetector(
+                  onTap: onReset,
+                  child: const Text(
+                    'Reset',
+                    style: TextStyle(
+                      fontFamily: 'Manrope',
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.secondary,
+                      decoration: TextDecoration.underline,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            catalog.displayName,
+            style: const TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 14.5,
+              fontWeight: FontWeight.bold,
+              color: AppColors.primary,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            catalog.variantDetailLabel,
+            style: const TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: AppColors.secondary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _VinDecodeResultCard extends StatelessWidget {
+  const _VinDecodeResultCard({required this.result});
+
+  final VinDecodeResult result;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isExact = result.isExactCatalog;
+    final bool isExternal = result.isExternalApi;
+
+    final Color bgColor = isExact
+        ? const Color(0xFFEAF7EF)
+        : isExternal
+        ? const Color(0xFFEDF4FF)
+        : const Color(0xFFFFF5E5);
+
+    final Color accentColor = isExact
+        ? AppColors.success
+        : isExternal
+        ? AppColors.blueAccent
+        : const Color(0xFFB45309);
+
+    final String badgeText = isExact
+        ? 'Cocok Katalog Resmi'
+        : isExternal
+        ? 'Terdeteksi Database Global'
+        : 'Menunggu Verifikasi Katalog Admin';
+
+    final catalog = result.catalog;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: accentColor.withValues(alpha: 0.4)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isExact
+                    ? Icons.verified_outlined
+                    : isExternal
+                    ? Icons.public_outlined
+                    : Icons.hourglass_top_rounded,
+                size: 18,
+                color: accentColor,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  badgeText,
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.bold,
+                    color: accentColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (catalog != null) ...[
+            Text(
+              catalog.displayName,
+              style: const TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 14.5,
+                fontWeight: FontWeight.bold,
+                color: AppColors.primary,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              catalog.variantDetailLabel,
+              style: const TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 12,
+                color: AppColors.secondary,
+              ),
+            ),
+          ] else ...[
+            Text(
+              'Merek: ${result.brand ?? 'Belum dikenali'}'
+              '${result.model != null ? ' • ${result.model}' : ''}',
+              style: const TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 13.5,
+                fontWeight: FontWeight.bold,
+                color: AppColors.primary,
+              ),
+            ),
+            if (result.engineCapacityCc != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Kapasitas Mesin: ${result.engineCapacityCc} cc',
+                style: const TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 12,
+                  color: AppColors.secondary,
+                ),
+              ),
+            ],
+            const SizedBox(height: 4),
+            const Text(
+              'Kendaraan tetap bisa langsung dipakai memantau OBD-II sambil menunggu Admin memetakan katalognya.',
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 11.5,
+                color: AppColors.secondary,
+                height: 1.4,
+              ),
+            ),
+          ],
+          if (result.decodedYear != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Tahun Produksi (VIN): ${result.decodedYear}',
+              style: const TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.primary,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+Widget _buildLabel(String text, {bool requiredField = true}) {
+  return RichText(
+    text: TextSpan(
+      text: text,
+      style: const TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.bold,
+        color: AppColors.black,
+        fontFamily: 'Manrope',
+      ),
+      children: [
+        if (requiredField)
+          const TextSpan(
+            text: ' *',
+            style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
+          ),
+      ],
+    ),
+  );
+}
+
+InputDecoration _buildInputDecoration(String hint) {
+  return InputDecoration(
+    hintText: hint,
+    hintStyle: const TextStyle(
+      fontSize: 13,
+      color: Color(0xFF9E9E9E),
+      fontFamily: 'Manrope',
+    ),
+    filled: true,
+    fillColor: const Color(0xFFF2F2F7),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+    border: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(8),
+      borderSide: BorderSide.none,
+    ),
+  );
+}
+
+Widget _buildSaveBottomBar({
+  Key? buttonKey,
+  required bool isSubmitting,
+  required VoidCallback? onPressed,
+}) {
+  return Padding(
+    padding: const EdgeInsets.fromLTRB(
+      AppSpacing.screenPadding,
+      8,
+      AppSpacing.screenPadding,
+      AppSpacing.screenPadding,
+    ),
+    child: SizedBox(
       width: double.infinity,
       height: 50,
       child: ElevatedButton(
-        onPressed: onPressed,
+        key: buttonKey,
+        onPressed: isSubmitting ? null : onPressed,
         style: ElevatedButton.styleFrom(
           backgroundColor: AppColors.primary,
           foregroundColor: Colors.white,
@@ -1729,62 +2468,24 @@ class _ScanFotoTabState extends State<_ScanFotoTab>
             borderRadius: BorderRadius.circular(25),
           ),
         ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (icon != null) ...[
-              Icon(icon, size: 19),
-              const SizedBox(width: 8),
-            ],
-            Text(
-              label,
-              style: const TextStyle(
-                fontFamily: 'Manrope',
-                fontSize: 15,
-                fontWeight: FontWeight.bold,
+        child: isSubmitting
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                ),
+              )
+            : const Text(
+                'Simpan Data',
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
-            ),
-          ],
-        ),
       ),
-    );
-  }
-
-  Widget _outlinedButton({
-    required String label,
-    IconData? icon,
-    required VoidCallback onPressed,
-  }) {
-    return SizedBox(
-      width: double.infinity,
-      height: 50,
-      child: OutlinedButton(
-        onPressed: onPressed,
-        style: OutlinedButton.styleFrom(
-          foregroundColor: AppColors.primary,
-          side: const BorderSide(color: AppColors.border, width: 1.5),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(25),
-          ),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (icon != null) ...[
-              Icon(icon, size: 19),
-              const SizedBox(width: 8),
-            ],
-            Text(
-              label,
-              style: const TextStyle(
-                fontFamily: 'Manrope',
-                fontSize: 15,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+    ),
+  );
 }
