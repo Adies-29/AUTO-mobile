@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -165,6 +166,12 @@ void main() {
     expect(find.widgetWithText(TextFormField, 'Model'), findsNothing);
     expect(find.widgetWithText(TextFormField, 'Kapasitas (cc)'), findsNothing);
 
+    // Locked spec card and top scan box removed; only icon-only Visual Search sits beside Brand
+    expect(find.text('Scan Foto Mobil (Opsional)'), findsNothing);
+    expect(find.text('Ambil Foto'), findsNothing);
+    expect(find.text('Pilih Galeri'), findsNothing);
+    expect(find.byKey(const Key('catalog_visual_search_button')), findsOneWidget);
+
     // Stage 1: Pick brand Honda
     final brandDropdown = find.byType(DropdownButtonFormField<String>).first;
     await tester.ensureVisible(brandDropdown);
@@ -185,10 +192,10 @@ void main() {
     await tester.tap(optionFinder);
     await tester.pumpAndSettle();
 
-    // Locked spec card shown & Autocomplete text completed automatically
-    expect(find.text('Spesifikasi Terkunci (Katalog Resmi)'), findsOneWidget);
+    // Autocomplete text completed without rendering locked catalog spec card
+    expect(find.text('Spesifikasi Terkunci (Katalog Resmi)'), findsNothing);
     expect(find.widgetWithText(TextField, 'Honda Brio Satya 1.2 E CVT'), findsOneWidget);
-    expect(find.text('Honda Brio Satya 1.2 E CVT'), findsNWidgets(2));
+    expect(find.text('Honda Brio Satya 1.2 E CVT'), findsOneWidget);
 
     // Enter plate & year
     await tester.enterText(find.byKey(const Key('catalog_plate_input')), 'B 1234 XYZ');
@@ -208,10 +215,84 @@ void main() {
     apiClient.dispose();
   });
 
-  testWidgets('Scan AI MATCHED hides vehicle selection options and auto-selects catalog linked to AI Vision label',
+  testWidgets('Switching Brand dropdown immediately updates Autocomplete model options without stale models from previous brand',
+      (tester) async {
+    final mockHttp = MockClient((request) async {
+      if (request.method == 'GET' && request.url.path == '/api/v1/vehicle-catalogs') {
+        return http.Response(jsonEncode([_avanza13, _avanza15, _brio12]), 200);
+      }
+      return http.Response('{}', 200);
+    });
+
+    final apiClient = ApiClient(
+      httpClient: mockHttp,
+      baseUrlProvider: () => 'http://localhost:3000',
+    );
+    await apiClient.setAccessToken('jwt-token', persist: false);
+
+    await tester.pumpWidget(_wrapDialog(apiClient: apiClient));
+    await tester.pumpAndSettle();
+
+    // Step 1: Select brand Toyota -> Autocomplete immediately lists Toyota models only
+    await tester.ensureVisible(find.byType(DropdownButtonFormField<String>).first);
+    await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Toyota').last);
+    await tester.pumpAndSettle();
+
+    final autocompleteInput = find.byKey(const Key('catalog_autocomplete_input'));
+    await tester.ensureVisible(autocompleteInput);
+    await tester.tap(autocompleteInput);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(Key('catalog_option_${_avanza13['id']}')), findsOneWidget);
+    expect(find.byKey(Key('catalog_option_${_avanza15['id']}')), findsOneWidget);
+    expect(find.byKey(Key('catalog_option_${_brio12['id']}')), findsNothing);
+
+    // Step 2: Switch brand to Honda -> Autocomplete must immediately switch to Honda models with zero Toyota models
+    await tester.ensureVisible(find.byType(DropdownButtonFormField<String>).first);
+    await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Honda').last);
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(autocompleteInput);
+    await tester.tap(autocompleteInput);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(Key('catalog_option_${_brio12['id']}')), findsOneWidget);
+    expect(find.byKey(Key('catalog_option_${_avanza13['id']}')), findsNothing);
+    expect(find.byKey(Key('catalog_option_${_avanza15['id']}')), findsNothing);
+
+    // Pick Honda Brio, then switch back to Toyota -> clears Honda selection and restores Toyota list
+    await tester.tap(find.byKey(Key('catalog_option_${_brio12['id']}')));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'Honda Brio Satya 1.2 E CVT'), findsOneWidget);
+
+    await tester.ensureVisible(find.byType(DropdownButtonFormField<String>).first);
+    await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Toyota').last);
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(TextField, 'Honda Brio Satya 1.2 E CVT'), findsNothing);
+
+    await tester.ensureVisible(autocompleteInput);
+    await tester.tap(autocompleteInput);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(Key('catalog_option_${_avanza13['id']}')), findsOneWidget);
+    expect(find.byKey(Key('catalog_option_${_avanza15['id']}')), findsOneWidget);
+    expect(find.byKey(Key('catalog_option_${_brio12['id']}')), findsNothing);
+
+    apiClient.dispose();
+  });
+
+  testWidgets('Visual Search opens camera mode with Galeri button, auto-fills MATCHED brand & model without locked card, and keeps controls editable',
       (tester) async {
     final completer = Completer<http.Response>();
     var identifyCount = 0;
+    final recordedSources = <ImageSource>[];
     Map<String, dynamic>? capturedPostBody;
 
     final matchedResponseJson = jsonEncode({
@@ -234,7 +315,7 @@ void main() {
 
     final mockHttp = MockClient((request) async {
       if (request.method == 'GET' && request.url.path == '/api/v1/vehicle-catalogs') {
-        return http.Response(jsonEncode([_avanza13, _avanza15]), 200);
+        return http.Response(jsonEncode([_avanza13, _avanza15, _brio12]), 200);
       }
       if (request.url.path == '/api/v1/vehicles/identify') {
         identifyCount += 1;
@@ -254,7 +335,7 @@ void main() {
             'brand': 'Toyota',
             'model': 'Avanza',
             'year': capturedPostBody!['year'],
-            'engineCapacityCc': 1496,
+            'engineCapacityCc': 1329,
             'verificationStatus': 'VERIFIED',
             'currentOdometerKm': 0.0,
             'healthScore': 100.0,
@@ -275,57 +356,71 @@ void main() {
     await tester.pumpWidget(
       _wrapDialog(
         apiClient: apiClient,
-        picker: (_) async => PickedVehiclePhoto(
-          bytes: _validPngBytes,
-          filename: 'avanza.png',
-          mimeType: 'image/png',
-        ),
+        picker: (source) async {
+          recordedSources.add(source);
+          return PickedVehiclePhoto(
+            bytes: _validPngBytes,
+            filename: 'avanza.png',
+            mimeType: 'image/png',
+          );
+        },
       ),
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Scan Foto Mobil (Opsional)'), findsOneWidget);
-    expect(find.text('Avanza G'), findsOneWidget);
+    // No top scan box or standalone gallery button in main dialog
+    expect(find.text('Scan Foto Mobil (Opsional)'), findsNothing);
+    expect(find.text('Pilih Galeri'), findsNothing);
+    expect(find.byKey(const Key('catalog_visual_search_button')), findsOneWidget);
 
-    await tester.tap(find.text('Ambil Foto'));
+    // Tap icon-only Visual Search button beside Brand dropdown -> opens full-screen camera mode with Galeri button
+    await tester.tap(find.byKey(const Key('catalog_visual_search_button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Visual Search Mobil'), findsOneWidget);
+    expect(find.byKey(const Key('visual_search_gallery_button')), findsOneWidget);
+    expect(find.text('Galeri'), findsOneWidget);
+    expect(find.byKey(const Key('visual_search_capture_button')), findsOneWidget);
+
+    // Capture from camera mode
+    await tester.tap(find.byKey(const Key('visual_search_capture_button')));
     await tester.pump();
+    await tester.pump();
+    expect(recordedSources, equals([ImageSource.camera]));
     expect(find.text('Mengidentifikasi kendaraan...'), findsOneWidget);
 
     completer.complete(http.Response(matchedResponseJson, 200));
     await tester.pumpAndSettle();
 
-    // No manual vehicle or variant selection controls shown on MATCHED
-    expect(find.textContaining('Pilih varian mesin'), findsNothing);
-    expect(find.byKey(Key('ai_variant_${_avanza15['id']}')), findsNothing);
-    expect(
-      find.textContaining('Pilih dari Katalog Resmi', findRichText: true),
-      findsNothing,
-    );
-    expect(find.text('Pilih Merek Kendaraan'), findsNothing);
-    expect(find.byKey(const Key('catalog_autocomplete_input')), findsNothing);
-    expect(find.text('Mobil belum ada di daftar? Gunakan Kode VIN'), findsNothing);
-
-    // Automatically locked onto the closest AI Vision catalog variant (1496 cc vs 1500 cc suggestion)
-    expect(find.text('Otomatis dari Katalog AI Vision'), findsOneWidget);
-    expect(find.text('Toyota Avanza 1.5 G CVT'), findsOneWidget);
-
-    // Retake ("Foto Ulang") restores catalog selector cleanly, then re-scan auto-locks again
-    await tester.tap(find.text('Foto Ulang'));
-    await tester.pumpAndSettle();
+    // Auto-filled with matched catalog, WITHOUT locked spec card, while keeping controls editable
+    expect(find.text('Spesifikasi Terkunci (Katalog Resmi)'), findsNothing);
+    expect(find.text('Otomatis dari Katalog AI Vision (Dapat Disesuaikan)'), findsNothing);
     expect(
       find.textContaining('Pilih dari Katalog Resmi', findRichText: true),
       findsOneWidget,
     );
-    expect(find.text('Pilih Merek Kendaraan'), findsOneWidget);
-    expect(find.text('Otomatis dari Katalog AI Vision'), findsNothing);
-
-    await tester.tap(find.text('Ambil Foto'));
-    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('catalog_autocomplete_input')), findsOneWidget);
+    expect(find.text('Mobil belum ada di daftar? Gunakan Kode VIN'), findsOneWidget);
     expect(
-      find.textContaining('Pilih dari Katalog Resmi', findRichText: true),
-      findsNothing,
+      find.text(
+        'Merek & model diisi otomatis dari hasil scan AI (Toyota - Avanza G). Anda tetap dapat menyesuaikan pilihan di bawah bila kurang sesuai.',
+      ),
+      findsOneWidget,
     );
-    expect(find.text('Toyota Avanza 1.5 G CVT'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Toyota Avanza 1.5 G CVT'), findsOneWidget);
+
+    // User can adjust the auto-filled model/variant using Autocomplete clear & dropdown
+    final clearBtn = find.byKey(const Key('catalog_autocomplete_clear'));
+    await tester.ensureVisible(clearBtn);
+    await tester.tap(clearBtn);
+    await tester.pumpAndSettle();
+
+    final adjustedOption = find.byKey(Key('catalog_option_${_avanza13['id']}'));
+    expect(adjustedOption, findsOneWidget);
+    await tester.tap(adjustedOption);
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(TextField, 'Toyota Avanza 1.3 E MT'), findsOneWidget);
 
     await tester.enterText(find.byKey(const Key('catalog_plate_input')), 'D 5678 ABC');
     await tester.enterText(find.byKey(const Key('catalog_year_input')), '2022');
@@ -333,13 +428,14 @@ void main() {
     await tester.tap(find.text('Simpan Data'));
     await tester.pumpAndSettle();
 
-    expect(capturedPostBody?['catalogId'], equals(_avanza15['id']));
+    expect(capturedPostBody?['catalogId'], equals(_avanza13['id']));
     apiClient.dispose();
   });
 
-  testWidgets('Scan AI handles LOW_CONFIDENCE candidate chip to catalog filter, NO_VEHICLE_DETECTED, and UNSUPPORTED_VEHICLE shortcut to VIN',
+  testWidgets('Visual Search supports picking Galeri inside camera mode and handles LOW_CONFIDENCE, NO_VEHICLE_DETECTED, and UNSUPPORTED_VEHICLE',
       (tester) async {
     var identifyCall = 0;
+    final recordedSources = <ImageSource>[];
 
     final mockHttp = MockClient((request) async {
       if (request.method == 'GET' && request.url.path == '/api/v1/vehicle-catalogs') {
@@ -415,17 +511,22 @@ void main() {
     await tester.pumpWidget(
       _wrapDialog(
         apiClient: apiClient,
-        picker: (_) async => PickedVehiclePhoto(
-          bytes: _validPngBytes,
-          filename: 'photo.png',
-          mimeType: 'image/png',
-        ),
+        picker: (source) async {
+          recordedSources.add(source);
+          return PickedVehiclePhoto(
+            bytes: _validPngBytes,
+            filename: 'photo.png',
+            mimeType: 'image/png',
+          );
+        },
       ),
     );
     await tester.pumpAndSettle();
 
-    // 1. NO_VEHICLE_DETECTED -> retake
-    await tester.tap(find.text('Ambil Foto'));
+    // 1. Open Visual Search camera -> capture -> NO_VEHICLE_DETECTED -> Foto Ulang opens camera again
+    await tester.tap(find.byKey(const Key('catalog_visual_search_button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('visual_search_capture_button')));
     await tester.pumpAndSettle();
     expect(find.text('Mobil Tidak Terlihat di Foto'), findsOneWidget);
     expect(find.textContaining('orang atau motor'), findsOneWidget);
@@ -433,21 +534,22 @@ void main() {
     await tester.tap(find.text('Foto Ulang'));
     await tester.pumpAndSettle();
 
-    // 2. LOW_CONFIDENCE -> tap candidate chip -> locks Honda Brio variant from catalog (no free-text)
-    await tester.tap(find.text('Pilih Galeri'));
+    // 2. Inside camera mode, pick from Galeri -> LOW_CONFIDENCE -> tap candidate chip fills Autocomplete without locked card
+    await tester.tap(find.byKey(const Key('visual_search_gallery_button')));
     await tester.pumpAndSettle();
+    expect(recordedSources.last, equals(ImageSource.gallery));
     expect(find.text('Keyakinan AI Rendah'), findsOneWidget);
 
     await tester.tap(find.text('Honda Brio (68%)'));
     await tester.pumpAndSettle();
-    expect(find.text('Spesifikasi Terkunci (Katalog Resmi)'), findsOneWidget);
-    expect(find.text('Honda Brio Satya 1.2 E CVT'), findsWidgets);
+    expect(find.text('Spesifikasi Terkunci (Katalog Resmi)'), findsNothing);
+    expect(find.widgetWithText(TextField, 'Honda Brio Satya 1.2 E CVT'), findsOneWidget);
 
     await tester.tap(find.text('Foto Ulang'));
     await tester.pumpAndSettle();
 
     // 3. UNSUPPORTED_VEHICLE -> tap "Gunakan Kode VIN" -> switches to VIN tab
-    await tester.tap(find.text('Ambil Foto'));
+    await tester.tap(find.byKey(const Key('visual_search_capture_button')));
     await tester.pumpAndSettle();
     expect(find.text('Mobil Ini Belum Bisa Dikenali Otomatis'), findsOneWidget);
     expect(find.textContaining('Other - Non Target'), findsNothing);

@@ -14,21 +14,10 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
-class PickedVehiclePhoto {
-  const PickedVehiclePhoto({
-    required this.bytes,
-    required this.filename,
-    this.mimeType,
-  });
+import 'visual_search_camera_screen.dart';
 
-  final Uint8List bytes;
-  final String filename;
-  final String? mimeType;
-}
-
-typedef VehicleImagePicker = Future<PickedVehiclePhoto?> Function(
-  ImageSource source,
-);
+export 'visual_search_camera_screen.dart'
+    show PickedVehiclePhoto, VehicleImagePicker;
 
 ObdConnectionProvider? _maybeWatchObdProvider(BuildContext context) {
   try {
@@ -166,7 +155,6 @@ class _CatalogAndScanTabState extends State<_CatalogAndScanTab>
   final _yearController = TextEditingController();
   final _odometerController = TextEditingController();
   final _dateController = TextEditingController();
-  final ImagePicker _imagePicker = ImagePicker();
 
   String? _selectedBrand;
   VehicleCatalogItem? _selectedCatalog;
@@ -196,33 +184,26 @@ class _CatalogAndScanTabState extends State<_CatalogAndScanTab>
     super.dispose();
   }
 
-  Future<PickedVehiclePhoto?> _pickImage(ImageSource source) async {
+  Future<void> _openVisualSearch() async {
     final override = widget.imagePickerOverride;
-    if (override != null) {
-      return override(source);
-    }
-
-    final file = await _imagePicker.pickImage(
-      source: source,
-      maxWidth: 1600,
-      maxHeight: 1600,
-      imageQuality: 88,
+    final picked = await Navigator.of(context).push<PickedVehiclePhoto>(
+      MaterialPageRoute<PickedVehiclePhoto>(
+        fullscreenDialog: true,
+        builder: (_) => VisualSearchCameraScreen(
+          availableCamerasLoader: override != null ? () async => const [] : null,
+          cameraCaptureOverride:
+              override != null ? () => override(ImageSource.camera) : null,
+          galleryPickerOverride:
+              override != null ? () => override(ImageSource.gallery) : null,
+        ),
+      ),
     );
-    if (file == null) return null;
-
-    final bytes = await file.readAsBytes();
-    return PickedVehiclePhoto(
-      bytes: bytes,
-      filename: file.name.isEmpty ? 'vehicle.jpg' : file.name,
-      mimeType: file.mimeType,
-    );
+    if (picked == null || !mounted) return;
+    await _identifyPickedPhoto(picked);
   }
 
-  Future<void> _handlePickAndIdentify(ImageSource source) async {
+  Future<void> _identifyPickedPhoto(PickedVehiclePhoto picked) async {
     try {
-      final picked = await _pickImage(source);
-      if (picked == null || !mounted) return;
-
       setState(() {
         _selectedPhotoBytes = picked.bytes;
         _isIdentifying = true;
@@ -256,6 +237,10 @@ class _CatalogAndScanTabState extends State<_CatalogAndScanTab>
       final autoSelected = result.isMatched
           ? _pickAutoCatalogForMatched(result, allCatalogs)
           : null;
+      final predictedBrand = result.isMatched ? result.prediction?.brand : null;
+      final matchedBrandOption = predictedBrand == null
+          ? null
+          : _matchCatalogBrand(predictedBrand, provider.catalogBrands);
 
       setState(() {
         _isIdentifying = false;
@@ -263,9 +248,15 @@ class _CatalogAndScanTabState extends State<_CatalogAndScanTab>
         if (autoSelected != null) {
           _selectedCatalog = autoSelected;
           _selectedBrand = autoSelected.brand;
+          _catalogAutocompleteController.text = autoSelected.displayName;
+          _catalogAutocompleteController.selection = TextSelection.collapsed(
+            offset: autoSelected.displayName.length,
+          );
           _catalogValidationError = null;
-        } else if (result.isMatched && result.prediction != null) {
-          _selectedBrand = result.prediction!.brand;
+        } else if (matchedBrandOption != null && matchedBrandOption.isNotEmpty) {
+          _selectedBrand = matchedBrandOption;
+          _selectedCatalog = null;
+          _catalogAutocompleteController.clear();
         }
       });
     } catch (e) {
@@ -358,11 +349,13 @@ class _CatalogAndScanTabState extends State<_CatalogAndScanTab>
           .toList(growable: false);
     }
 
+    final resolvedBrand = _matchCatalogBrand(candidate.brand, provider.catalogBrands);
+
     if (filtered.isNotEmpty) {
       setState(() {
         _selectedLowConfidenceCandidate = candidate;
         _candidateCatalogVariants = filtered;
-        _selectedBrand = candidate.brand;
+        _selectedBrand = resolvedBrand ?? candidate.brand;
         if (filtered.length == 1) {
           _selectedCatalog = filtered.first;
           _catalogAutocompleteController.text = filtered.first.displayName;
@@ -378,7 +371,7 @@ class _CatalogAndScanTabState extends State<_CatalogAndScanTab>
 
     setState(() {
       _selectedLowConfidenceCandidate = candidate;
-      _selectedBrand = candidate.brand;
+      _selectedBrand = resolvedBrand ?? candidate.brand;
       _catalogAutocompleteController.clear();
       _isLoadingCandidateVariants = true;
       _candidateCatalogVariants = const [];
@@ -402,8 +395,17 @@ class _CatalogAndScanTabState extends State<_CatalogAndScanTab>
     });
   }
 
-  void _resetScan() {
-    final wasMatched = _scanResult?.isMatched ?? false;
+  String? _matchCatalogBrand(String rawBrand, List<String> catalogBrands) {
+    final lower = rawBrand.trim().toLowerCase();
+    for (final brand in catalogBrands) {
+      if (brand.toLowerCase() == lower) {
+        return brand;
+      }
+    }
+    return null;
+  }
+
+  void _dismissScanFeedback() {
     setState(() {
       _selectedPhotoBytes = null;
       _isIdentifying = false;
@@ -412,12 +414,6 @@ class _CatalogAndScanTabState extends State<_CatalogAndScanTab>
       _selectedLowConfidenceCandidate = null;
       _candidateCatalogVariants = const [];
       _isLoadingCandidateVariants = false;
-      if (wasMatched) {
-        _selectedCatalog = null;
-        _selectedBrand = null;
-        _catalogAutocompleteController.clear();
-        _catalogValidationError = null;
-      }
     });
   }
 
@@ -527,8 +523,6 @@ class _CatalogAndScanTabState extends State<_CatalogAndScanTab>
         (_selectedBrand != null && brands.contains(_selectedBrand))
             ? _selectedBrand
             : null;
-    final isMatchedAutoLocked =
-        (_scanResult?.isMatched ?? false) && _selectedCatalog != null;
 
     return Column(
       children: [
@@ -543,81 +537,130 @@ class _CatalogAndScanTabState extends State<_CatalogAndScanTab>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _buildAiScanSection(provider),
-                  if (!isMatchedAutoLocked) ...[
-                    const SizedBox(height: 18),
+                  if (_isIdentifying ||
+                      _identifyError != null ||
+                      _scanResult != null) ...[
+                    _buildAiScanFeedback(provider),
+                    const SizedBox(height: 16),
+                  ],
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      _buildLabel('Pilih dari Katalog Resmi'),
+                      if (catalogs.isEmpty && !provider.isLoadingCatalogs)
+                        TextButton.icon(
+                          onPressed: () =>
+                              provider.fetchVehicleCatalogs(forceRefresh: true),
+                          icon: const Icon(Icons.refresh, size: 16),
+                          label: const Text('Muat Ulang'),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  if (provider.isLoadingCatalogs) ...[
+                    const LinearProgressIndicator(minHeight: 2),
+                    const SizedBox(height: 10),
+                  ],
+                  if (!provider.isLoadingCatalogs && catalogs.isEmpty)
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _buildLabel('Pilih dari Katalog Resmi'),
-                        if (catalogs.isEmpty && !provider.isLoadingCatalogs)
-                          TextButton.icon(
-                            onPressed: () =>
-                                provider.fetchVehicleCatalogs(forceRefresh: true),
-                            icon: const Icon(Icons.refresh, size: 16),
-                            label: const Text('Muat Ulang'),
+                        Expanded(
+                          child: Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF2F2F7),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: AppColors.border),
+                            ),
+                            child: const Text(
+                              'Daftar katalog belum tersedia saat ini. Periksa koneksi server atau gunakan tab Kode VIN.',
+                              style: TextStyle(
+                                fontFamily: 'Manrope',
+                                fontSize: 12,
+                                color: AppColors.secondary,
+                              ),
+                            ),
                           ),
+                        ),
+                        const SizedBox(width: 8),
+                        _buildVisualSearchButton(),
+                      ],
+                    )
+                  else ...[
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            key: ValueKey('catalog_brand_$effectiveBrand'),
+                            initialValue: effectiveBrand,
+                            isExpanded: true,
+                            decoration: _buildInputDecoration(
+                              'Pilih Merek Kendaraan',
+                            ),
+                            items: brands
+                                .map(
+                                  (brand) => DropdownMenuItem<String>(
+                                    value: brand,
+                                    child: Text(
+                                      brand,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                )
+                                .toList(growable: false),
+                            onChanged: (value) {
+                              setState(() {
+                                final brandChanged = value != _selectedBrand;
+                                _selectedBrand = value;
+                                if (brandChanged) {
+                                  if (_selectedCatalog != null &&
+                                      _selectedCatalog!.brand != value) {
+                                    _selectedCatalog = null;
+                                    _catalogAutocompleteController.clear();
+                                  } else if (_selectedCatalog == null) {
+                                    _catalogAutocompleteController.clear();
+                                  }
+                                }
+                                _catalogValidationError = null;
+                              });
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        _buildVisualSearchButton(),
                       ],
                     ),
-                    const SizedBox(height: 8),
-                    if (provider.isLoadingCatalogs) ...[
-                      const LinearProgressIndicator(minHeight: 2),
-                      const SizedBox(height: 10),
-                    ],
-                    if (!provider.isLoadingCatalogs && catalogs.isEmpty)
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF2F2F7),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: AppColors.border),
-                        ),
-                        child: const Text(
-                          'Daftar katalog belum tersedia saat ini. Periksa koneksi server atau gunakan tab Kode VIN.',
-                          style: TextStyle(
-                            fontFamily: 'Manrope',
-                            fontSize: 12,
-                            color: AppColors.secondary,
-                          ),
-                        ),
-                      )
-                    else ...[
-                      DropdownButtonFormField<String>(
-                        key: ValueKey('catalog_brand_$effectiveBrand'),
-                        initialValue: effectiveBrand,
-                        isExpanded: true,
-                        decoration:
-                            _buildInputDecoration('Pilih Merek Kendaraan'),
-                        items: brands
-                            .map(
-                              (brand) => DropdownMenuItem<String>(
-                                value: brand,
-                                child: Text(
-                                  brand,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            )
-                            .toList(growable: false),
-                        onChanged: (value) {
+                    const SizedBox(height: 10),
+                    _CatalogAutocompleteField(
+                      catalogs: catalogs,
+                      effectiveBrand: effectiveBrand,
+                      selectedCatalog: _selectedCatalog,
+                      controller: _catalogAutocompleteController,
+                      focusNode: _catalogAutocompleteFocusNode,
+                      onSelected: (picked) {
+                        _selectCatalogItem(picked);
+                        _catalogAutocompleteFocusNode.unfocus();
+                      },
+                      onTextChanged: (value) {
+                        final cleaned = value.trim().toLowerCase();
+                        if (_selectedCatalog != null &&
+                            cleaned !=
+                                _selectedCatalog!.displayName.toLowerCase()) {
                           setState(() {
-                            _selectedBrand = value;
-                            if (_selectedCatalog != null &&
-                                _selectedCatalog!.brand != value) {
-                              _selectedCatalog = null;
-                              _catalogAutocompleteController.clear();
-                            }
-                            _catalogValidationError = null;
+                            _selectedCatalog = null;
                           });
-                        },
-                      ),
-                      const SizedBox(height: 10),
-                      _buildCatalogAutocompleteField(
-                        catalogs: catalogs,
-                        effectiveBrand: effectiveBrand,
-                      ),
-                    ],
+                        }
+                      },
+                      onCleared: () {
+                        setState(() {
+                          _selectedCatalog = null;
+                          _catalogValidationError = null;
+                        });
+                      },
+                    ),
                   ],
                   if (_catalogValidationError != null) ...[
                     const SizedBox(height: 6),
@@ -631,54 +674,35 @@ class _CatalogAndScanTabState extends State<_CatalogAndScanTab>
                       ),
                     ),
                   ],
-                  if (_selectedCatalog != null) ...[
-                    const SizedBox(height: 14),
-                    _LockedCatalogSpecCard(
-                      catalog: _selectedCatalog!,
-                      badgeText: isMatchedAutoLocked
-                          ? 'Otomatis dari Katalog AI Vision'
-                          : 'Spesifikasi Terkunci (Katalog Resmi)',
-                      onReset: isMatchedAutoLocked
-                          ? null
-                          : () {
-                              setState(() {
-                                _selectedCatalog = null;
-                                _catalogAutocompleteController.clear();
-                              });
-                            },
-                    ),
-                  ],
-                  if (!isMatchedAutoLocked) ...[
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton.icon(
-                        onPressed: widget.onSwitchToVinTab,
-                        style: TextButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 4,
-                          ),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: widget.onSwitchToVinTab,
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 4,
                         ),
-                        icon: const Icon(
-                          Icons.qr_code_2_outlined,
-                          size: 16,
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: const Icon(
+                        Icons.qr_code_2_outlined,
+                        size: 16,
+                        color: AppColors.blue,
+                      ),
+                      label: const Text(
+                        'Mobil belum ada di daftar? Gunakan Kode VIN',
+                        style: TextStyle(
+                          fontFamily: 'Manrope',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
                           color: AppColors.blue,
-                        ),
-                        label: const Text(
-                          'Mobil belum ada di daftar? Gunakan Kode VIN',
-                          style: TextStyle(
-                            fontFamily: 'Manrope',
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.blue,
-                          ),
                         ),
                       ),
                     ),
-                  ],
+                  ),
                   const SizedBox(height: 14),
                   _buildLabel('Plat Nomor'),
                   const SizedBox(height: 6),
@@ -807,210 +831,42 @@ class _CatalogAndScanTabState extends State<_CatalogAndScanTab>
     );
   }
 
-  Widget _buildCatalogAutocompleteField({
-    required List<VehicleCatalogItem> catalogs,
-    required String? effectiveBrand,
-  }) {
-    return LayoutBuilder(
-      builder: (context, constraints) => RawAutocomplete<VehicleCatalogItem>(
-        key: const Key('catalog_autocomplete'),
-        textEditingController: _catalogAutocompleteController,
-        focusNode: _catalogAutocompleteFocusNode,
-        displayStringForOption: (item) => item.displayName,
-        optionsBuilder: (textEditingValue) {
-          final rawQuery = textEditingValue.text.trim().toLowerCase();
-          final selectedLabel = _selectedCatalog?.displayName.toLowerCase();
-          final showAllForBrand =
-              rawQuery.isEmpty || (selectedLabel != null && rawQuery == selectedLabel);
-
-          final tokens = showAllForBrand
-              ? const <String>[]
-              : rawQuery
-                  .split(RegExp(r'\s+'))
-                  .where((t) => t.isNotEmpty)
-                  .toList(growable: false);
-
-          return catalogs.where((item) {
-            if (effectiveBrand != null && item.brand != effectiveBrand) {
-              return false;
-            }
-            if (tokens.isEmpty) {
-              return true;
-            }
-            final haystack =
-                '${item.brand} ${item.model} ${item.variant} ${item.engineCapacityCc} ${item.fuelTypeLabel} ${item.transmission ?? ''}'
-                    .toLowerCase();
-            return tokens.every(haystack.contains);
-          });
-        },
-        onSelected: (picked) {
-          _selectCatalogItem(picked);
-          _catalogAutocompleteFocusNode.unfocus();
-        },
-        fieldViewBuilder: (
-          context,
-          textController,
-          focusNode,
-          onFieldSubmitted,
-        ) {
-          final hasText = textController.text.trim().isNotEmpty;
-          return TextField(
-            key: const Key('catalog_autocomplete_input'),
-            controller: textController,
-            focusNode: focusNode,
-            onSubmitted: (_) => onFieldSubmitted(),
-            onChanged: (value) {
-              final cleaned = value.trim().toLowerCase();
-              if (_selectedCatalog != null &&
-                  cleaned != _selectedCatalog!.displayName.toLowerCase()) {
-                setState(() {
-                  _selectedCatalog = null;
-                });
-              } else {
-                setState(() {});
-              }
-            },
-            style: const TextStyle(
-              fontSize: 13,
-              color: AppColors.black,
-              fontFamily: 'Manrope',
-            ),
-            decoration: _buildInputDecoration(
-              effectiveBrand == null
-                  ? 'Ketik merek, model, atau varian (mis. Avanza, Brio)'
-                  : 'Ketik atau pilih model & varian $effectiveBrand',
-            ).copyWith(
-              prefixIcon: const Icon(
-                Icons.search,
-                size: 18,
-                color: AppColors.secondary,
-              ),
-              suffixIcon: hasText
-                  ? IconButton(
-                      key: const Key('catalog_autocomplete_clear'),
-                      icon: const Icon(Icons.close, size: 16),
-                      onPressed: () {
-                        textController.clear();
-                        setState(() {
-                          _selectedCatalog = null;
-                          _catalogValidationError = null;
-                        });
-                        focusNode.requestFocus();
-                      },
-                    )
-                  : IconButton(
-                      icon: const Icon(
-                        Icons.arrow_drop_down,
-                        color: AppColors.secondary,
+  Widget _buildVisualSearchButton() {
+    return Tooltip(
+      message: 'Visual Search (Scan Foto Mobil)',
+      child: SizedBox(
+        width: 48,
+        height: 48,
+        child: Material(
+          color: const Color(0xFFF2F2F7),
+          borderRadius: BorderRadius.circular(8),
+          child: InkWell(
+            key: const Key('catalog_visual_search_button'),
+            borderRadius: BorderRadius.circular(8),
+            onTap: _isIdentifying ? null : _openVisualSearch,
+            child: Center(
+              child: _isIdentifying
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppColors.primary,
                       ),
-                      onPressed: () {
-                        if (focusNode.hasFocus) {
-                          // Re-trigger options if already focused
-                          textController.value = textController.value;
-                        } else {
-                          focusNode.requestFocus();
-                        }
-                      },
+                    )
+                  : const Icon(
+                      Icons.photo_camera_outlined,
+                      color: AppColors.primary,
+                      size: 22,
                     ),
             ),
-          );
-        },
-        optionsViewBuilder: (context, onSelected, options) {
-          final items = options.toList(growable: false);
-          return Align(
-            alignment: Alignment.topLeft,
-            child: Material(
-              elevation: 4,
-              borderRadius: BorderRadius.circular(10),
-              color: AppColors.white,
-              child: Container(
-                width: constraints.maxWidth,
-                constraints: const BoxConstraints(maxHeight: 220),
-                decoration: BoxDecoration(
-                  color: AppColors.white,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: AppColors.border),
-                ),
-                child: items.isEmpty
-                    ? const Padding(
-                        padding: EdgeInsets.all(14),
-                        child: Text(
-                          'Model/varian tidak ditemukan di katalog.',
-                          style: TextStyle(
-                            fontFamily: 'Manrope',
-                            fontSize: 12,
-                            color: AppColors.secondary,
-                          ),
-                        ),
-                      )
-                    : ListView.separated(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        shrinkWrap: true,
-                        itemCount: items.length,
-                        separatorBuilder: (_, _) =>
-                            const Divider(height: 1, color: AppColors.border),
-                        itemBuilder: (context, index) {
-                          final item = items[index];
-                          final isSelected = _selectedCatalog?.id == item.id;
-                          return InkWell(
-                            key: Key('catalog_option_${item.id}'),
-                            onTap: () => onSelected(item),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
-                              ),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          item.displayName,
-                                          style: TextStyle(
-                                            fontFamily: 'Manrope',
-                                            fontSize: 13,
-                                            fontWeight: isSelected
-                                                ? FontWeight.w800
-                                                : FontWeight.w600,
-                                            color: AppColors.primary,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          item.variantDetailLabel,
-                                          style: const TextStyle(
-                                            fontFamily: 'Manrope',
-                                            fontSize: 11.5,
-                                            color: AppColors.secondary,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  if (isSelected)
-                                    const Icon(
-                                      Icons.check,
-                                      size: 16,
-                                      color: AppColors.success,
-                                    ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-              ),
-            ),
-          );
-        },
+          ),
+        ),
       ),
     );
   }
 
-  Widget _buildAiScanSection(VehiclesProvider provider) {
+  Widget _buildAiScanFeedback(VehiclesProvider provider) {
     if (_isIdentifying && _selectedPhotoBytes != null) {
       return _ScanCardContainer(
         backgroundColor: const Color(0xFFF2F2F7),
@@ -1080,13 +936,20 @@ class _CatalogAndScanTabState extends State<_CatalogAndScanTab>
             Row(
               children: [
                 OutlinedButton(
-                  onPressed: _resetScan,
+                  onPressed: _openVisualSearch,
                   child: const Text('Foto Ulang'),
                 ),
                 const SizedBox(width: 8),
                 TextButton(
                   onPressed: widget.onSwitchToVinTab,
                   child: const Text('Gunakan Kode VIN'),
+                ),
+                const Spacer(),
+                IconButton(
+                  key: const Key('ai_scan_dismiss_button'),
+                  tooltip: 'Tutup',
+                  onPressed: _dismissScanFeedback,
+                  icon: const Icon(Icons.close, size: 18),
                 ),
               ],
             ),
@@ -1112,115 +975,7 @@ class _CatalogAndScanTabState extends State<_CatalogAndScanTab>
       }
     }
 
-    // Initial AI Scan Box
-    return _ScanCardContainer(
-      backgroundColor: const Color(0xFFF2F2F7),
-      borderColor: AppColors.border,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Row(
-            children: [
-              Icon(Icons.photo_camera_outlined, color: AppColors.primary, size: 20),
-              SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Scan Foto Mobil (Opsional)',
-                  style: TextStyle(
-                    fontFamily: 'Manrope',
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.primary,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'Foto dari sudut serong depan agar AI langsung memfilter varian katalog resmi.',
-            style: TextStyle(
-              fontFamily: 'Manrope',
-              fontSize: 12,
-              color: AppColors.secondary,
-              height: 1.4,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: _supportedModels
-                .map(
-                  (model) => Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.white,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: AppColors.border),
-                    ),
-                    child: Text(
-                      model,
-                      style: const TextStyle(
-                        fontFamily: 'Manrope',
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.primary,
-                      ),
-                    ),
-                  ),
-                )
-                .toList(growable: false),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: () => _handlePickAndIdentify(ImageSource.camera),
-                  icon: const Icon(Icons.camera_alt_outlined, size: 16),
-                  label: const Text(
-                    'Ambil Foto',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: AppColors.white,
-                    elevation: 0,
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () => _handlePickAndIdentify(ImageSource.gallery),
-                  icon: const Icon(Icons.photo_library_outlined, size: 16),
-                  label: const Text(
-                    'Pilih Galeri',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.primary,
-                    backgroundColor: AppColors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
+    return const SizedBox.shrink();
   }
 
   Widget _buildAiMatchedCard(
@@ -1256,7 +1011,7 @@ class _CatalogAndScanTabState extends State<_CatalogAndScanTab>
                 ),
               ),
               TextButton(
-                onPressed: _resetScan,
+                onPressed: _openVisualSearch,
                 style: TextButton.styleFrom(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   minimumSize: Size.zero,
@@ -1264,12 +1019,20 @@ class _CatalogAndScanTabState extends State<_CatalogAndScanTab>
                 ),
                 child: const Text('Foto Ulang', style: TextStyle(fontSize: 12)),
               ),
+              IconButton(
+                key: const Key('ai_scan_dismiss_button'),
+                tooltip: 'Tutup',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                onPressed: _dismissScanFeedback,
+                icon: const Icon(Icons.close, size: 16, color: AppColors.secondary),
+              ),
             ],
           ),
           if (autoCatalog != null) ...[
             const SizedBox(height: 6),
             Text(
-              'Otomatis menggunakan data katalog yang terhubung dengan label AI Vision (${prediction.label}). Lengkapi plat nomor dan tahun kendaraan.',
+              'Merek & model diisi otomatis dari hasil scan AI (${prediction.label}). Anda tetap dapat menyesuaikan pilihan di bawah bila kurang sesuai.',
               style: const TextStyle(
                 fontFamily: 'Manrope',
                 fontSize: 12,
@@ -1320,13 +1083,21 @@ class _CatalogAndScanTabState extends State<_CatalogAndScanTab>
                 ),
               ),
               TextButton(
-                onPressed: _resetScan,
+                onPressed: _openVisualSearch,
                 style: TextButton.styleFrom(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   minimumSize: Size.zero,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 child: const Text('Foto Ulang', style: TextStyle(fontSize: 12)),
+              ),
+              IconButton(
+                key: const Key('ai_scan_dismiss_button'),
+                tooltip: 'Tutup',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                onPressed: _dismissScanFeedback,
+                icon: const Icon(Icons.close, size: 16, color: AppColors.secondary),
               ),
             ],
           ),
@@ -1456,8 +1227,12 @@ class _CatalogAndScanTabState extends State<_CatalogAndScanTab>
                 child: const Text('Gunakan Kode VIN'),
               ),
               OutlinedButton(
-                onPressed: _resetScan,
+                onPressed: _openVisualSearch,
                 child: const Text('Foto Ulang'),
+              ),
+              TextButton(
+                onPressed: _dismissScanFeedback,
+                child: const Text('Tutup'),
               ),
             ],
           ),
@@ -1514,7 +1289,7 @@ class _CatalogAndScanTabState extends State<_CatalogAndScanTab>
           Row(
             children: [
               ElevatedButton(
-                onPressed: _resetScan,
+                onPressed: _openVisualSearch,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.primary,
                   foregroundColor: AppColors.white,
@@ -1526,6 +1301,13 @@ class _CatalogAndScanTabState extends State<_CatalogAndScanTab>
               TextButton(
                 onPressed: widget.onSwitchToVinTab,
                 child: const Text('Gunakan Kode VIN'),
+              ),
+              const Spacer(),
+              IconButton(
+                key: const Key('ai_scan_dismiss_button'),
+                tooltip: 'Tutup',
+                onPressed: _dismissScanFeedback,
+                icon: const Icon(Icons.close, size: 18),
               ),
             ],
           ),
@@ -2186,87 +1968,6 @@ class _ScanCardContainer extends StatelessWidget {
   }
 }
 
-class _LockedCatalogSpecCard extends StatelessWidget {
-  const _LockedCatalogSpecCard({
-    required this.catalog,
-    required this.badgeText,
-    this.onReset,
-  });
-
-  final VehicleCatalogItem catalog;
-  final String badgeText;
-  final VoidCallback? onReset;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFFEAF7EF),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.success.withValues(alpha: 0.4)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.lock_outline, size: 16, color: AppColors.success),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  badgeText,
-                  style: const TextStyle(
-                    fontFamily: 'Manrope',
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.success,
-                  ),
-                ),
-              ),
-              if (onReset != null)
-                GestureDetector(
-                  onTap: onReset,
-                  child: const Text(
-                    'Reset',
-                    style: TextStyle(
-                      fontFamily: 'Manrope',
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.secondary,
-                      decoration: TextDecoration.underline,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            catalog.displayName,
-            style: const TextStyle(
-              fontFamily: 'Manrope',
-              fontSize: 14.5,
-              fontWeight: FontWeight.bold,
-              color: AppColors.primary,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            catalog.variantDetailLabel,
-            style: const TextStyle(
-              fontFamily: 'Manrope',
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: AppColors.secondary,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _VinDecodeResultCard extends StatelessWidget {
   const _VinDecodeResultCard({required this.result});
 
@@ -2440,6 +2141,286 @@ InputDecoration _buildInputDecoration(String hint) {
       borderSide: BorderSide.none,
     ),
   );
+}
+
+class _CatalogAutocompleteField extends StatefulWidget {
+  const _CatalogAutocompleteField({
+    required this.catalogs,
+    required this.effectiveBrand,
+    required this.selectedCatalog,
+    required this.controller,
+    required this.focusNode,
+    required this.onSelected,
+    required this.onTextChanged,
+    required this.onCleared,
+  });
+
+  final List<VehicleCatalogItem> catalogs;
+  final String? effectiveBrand;
+  final VehicleCatalogItem? selectedCatalog;
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final ValueChanged<VehicleCatalogItem> onSelected;
+  final ValueChanged<String> onTextChanged;
+  final VoidCallback onCleared;
+
+  @override
+  State<_CatalogAutocompleteField> createState() =>
+      _CatalogAutocompleteFieldState();
+}
+
+class _CatalogAutocompleteFieldState extends State<_CatalogAutocompleteField> {
+  final OverlayPortalController _overlayController = OverlayPortalController();
+  final LayerLink _layerLink = LayerLink();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.focusNode.addListener(_handleFocusChange);
+    widget.controller.addListener(_handleTextChange);
+  }
+
+  @override
+  void didUpdateWidget(covariant _CatalogAutocompleteField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.focusNode, widget.focusNode)) {
+      oldWidget.focusNode.removeListener(_handleFocusChange);
+      widget.focusNode.addListener(_handleFocusChange);
+    }
+    if (!identical(oldWidget.controller, widget.controller)) {
+      oldWidget.controller.removeListener(_handleTextChange);
+      widget.controller.addListener(_handleTextChange);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.focusNode.removeListener(_handleFocusChange);
+    widget.controller.removeListener(_handleTextChange);
+    super.dispose();
+  }
+
+  void _handleFocusChange() {
+    if (!mounted) return;
+    if (widget.focusNode.hasFocus) {
+      if (!_overlayController.isShowing) {
+        _overlayController.show();
+      }
+    } else if (_overlayController.isShowing) {
+      _overlayController.hide();
+    }
+    setState(() {});
+  }
+
+  void _handleTextChange() {
+    if (!mounted) return;
+    if (widget.focusNode.hasFocus && !_overlayController.isShowing) {
+      _overlayController.show();
+    }
+    setState(() {});
+  }
+
+  List<VehicleCatalogItem> _computeFilteredOptions() {
+    final rawQuery = widget.controller.text.trim().toLowerCase();
+    final selectedLabel = widget.selectedCatalog?.displayName.toLowerCase();
+    final showAllForBrand =
+        rawQuery.isEmpty || (selectedLabel != null && rawQuery == selectedLabel);
+
+    final tokens = showAllForBrand
+        ? const <String>[]
+        : rawQuery
+            .split(RegExp(r'\s+'))
+            .where((t) => t.isNotEmpty)
+            .toList(growable: false);
+
+    return widget.catalogs.where((item) {
+      if (widget.effectiveBrand != null && item.brand != widget.effectiveBrand) {
+        return false;
+      }
+      if (tokens.isEmpty) {
+        return true;
+      }
+      final haystack =
+          '${item.brand} ${item.model} ${item.variant} ${item.engineCapacityCc} ${item.fuelTypeLabel} ${item.transmission ?? ''}'
+              .toLowerCase();
+      return tokens.every(haystack.contains);
+    }).toList(growable: false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final options = _computeFilteredOptions();
+    final hasText = widget.controller.text.trim().isNotEmpty;
+
+    return LayoutBuilder(
+      builder: (context, constraints) => TextFieldTapRegion(
+        child: OverlayPortal(
+          controller: _overlayController,
+          overlayChildBuilder: (overlayContext) {
+            return Align(
+              alignment: Alignment.topLeft,
+              child: CompositedTransformFollower(
+                link: _layerLink,
+                showWhenUnlinked: false,
+                targetAnchor: Alignment.bottomLeft,
+                followerAnchor: Alignment.topLeft,
+                offset: const Offset(0, 4),
+                child: TextFieldTapRegion(
+                  child: Material(
+                    elevation: 4,
+                    borderRadius: BorderRadius.circular(10),
+                    color: AppColors.white,
+                    child: Container(
+                      width: constraints.maxWidth,
+                      constraints: const BoxConstraints(maxHeight: 220),
+                      decoration: BoxDecoration(
+                        color: AppColors.white,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AppColors.border),
+                      ),
+                      child: options.isEmpty
+                          ? const Padding(
+                              padding: EdgeInsets.all(14),
+                              child: Text(
+                                'Model/varian tidak ditemukan di katalog.',
+                                style: TextStyle(
+                                  fontFamily: 'Manrope',
+                                  fontSize: 12,
+                                  color: AppColors.secondary,
+                                ),
+                              ),
+                            )
+                          : ListView.separated(
+                              padding: const EdgeInsets.symmetric(vertical: 4),
+                              shrinkWrap: true,
+                              itemCount: options.length,
+                              separatorBuilder: (_, _) => const Divider(
+                                height: 1,
+                                color: AppColors.border,
+                              ),
+                              itemBuilder: (context, index) {
+                                final item = options[index];
+                                final isSelected =
+                                    widget.selectedCatalog?.id == item.id;
+                                return InkWell(
+                                  key: Key('catalog_option_${item.id}'),
+                                  onTap: () {
+                                    _overlayController.hide();
+                                    widget.onSelected(item);
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 10,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                item.displayName,
+                                                style: TextStyle(
+                                                  fontFamily: 'Manrope',
+                                                  fontSize: 13,
+                                                  fontWeight: isSelected
+                                                      ? FontWeight.w800
+                                                      : FontWeight.w600,
+                                                  color: AppColors.primary,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                item.variantDetailLabel,
+                                                style: const TextStyle(
+                                                  fontFamily: 'Manrope',
+                                                  fontSize: 11.5,
+                                                  color: AppColors.secondary,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        if (isSelected)
+                                          const Icon(
+                                            Icons.check,
+                                            size: 16,
+                                            color: AppColors.success,
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+          child: CompositedTransformTarget(
+            link: _layerLink,
+            child: TextField(
+              key: const Key('catalog_autocomplete_input'),
+              controller: widget.controller,
+              focusNode: widget.focusNode,
+              onChanged: widget.onTextChanged,
+              style: const TextStyle(
+                fontSize: 13,
+                color: AppColors.black,
+                fontFamily: 'Manrope',
+              ),
+              decoration: _buildInputDecoration(
+                widget.effectiveBrand == null
+                    ? 'Ketik merek, model, atau varian (mis. Avanza, Brio)'
+                    : 'Ketik atau pilih model & varian ${widget.effectiveBrand}',
+              ).copyWith(
+                prefixIcon: const Icon(
+                  Icons.search,
+                  size: 18,
+                  color: AppColors.secondary,
+                ),
+                suffixIcon: hasText
+                    ? IconButton(
+                        key: const Key('catalog_autocomplete_clear'),
+                        icon: const Icon(Icons.close, size: 16),
+                        onPressed: () {
+                          widget.controller.clear();
+                          widget.onCleared();
+                          widget.focusNode.requestFocus();
+                          if (!_overlayController.isShowing) {
+                            _overlayController.show();
+                          }
+                        },
+                      )
+                    : IconButton(
+                        key: const Key('catalog_autocomplete_toggle'),
+                        icon: Icon(
+                          _overlayController.isShowing
+                              ? Icons.arrow_drop_up
+                              : Icons.arrow_drop_down,
+                          color: AppColors.secondary,
+                        ),
+                        onPressed: () {
+                          if (_overlayController.isShowing) {
+                            _overlayController.hide();
+                            widget.focusNode.unfocus();
+                          } else {
+                            widget.focusNode.requestFocus();
+                            _overlayController.show();
+                          }
+                        },
+                      ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 Widget _buildSaveBottomBar({
