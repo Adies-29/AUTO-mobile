@@ -1,5 +1,7 @@
+import 'package:auto/core/providers/ai_companion_provider.dart';
 import 'package:auto/core/providers/car_status_provider.dart';
 import 'package:auto/core/providers/obd_connection_provider.dart';
+import 'package:auto/core/providers/vehicles_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:auto/core/theme/colors.dart';
@@ -42,10 +44,13 @@ class SettingsScreen extends StatelessWidget {
         protocol: result.protocol,
       );
       if (context.mounted) {
+        final activeVehicle = context.read<VehiclesProvider>().activeVehicle;
         carStatus.updateCarStatus(
           hasError: obd.hasCoolantWarning,
           dtcList: const [],
           isConnected: obd.isConnected,
+          healthScore: activeVehicle?.healthScore,
+          healthStatus: activeVehicle?.healthStatus,
         );
       }
     }
@@ -154,6 +159,12 @@ class SettingsScreen extends StatelessWidget {
                   },
                 ),
                 _buildDivider(),
+                const _AiCompanionToggle(),
+              ],
+            ),
+            const SizedBox(height: 24),
+            _SettingsGroup(
+              children: [
                 _SettingsItem(
                   icon: Icons.support_agent_outlined,
                   title: 'Support',
@@ -210,6 +221,47 @@ class _SettingsGroup extends StatelessWidget {
         ],
       ),
       child: Column(children: children),
+    );
+  }
+}
+
+class _AiCompanionToggle extends StatelessWidget {
+  const _AiCompanionToggle();
+
+  @override
+  Widget build(BuildContext context) {
+    final companion = context.watch<AiCompanionProvider>();
+
+    return Material(
+      color: Colors.transparent,
+      child: SwitchListTile.adaptive(
+        title: const Text(
+          'AI Companion',
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w500,
+            color: AppColors.primary,
+          ),
+        ),
+        subtitle: const Text('Tampilkan tombol AI melayang'),
+        value: companion.isEnabled,
+        onChanged: companion.isLoaded
+            ? (enabled) async {
+                try {
+                  await companion.setEnabled(enabled);
+                } on Exception catch (error) {
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Gagal menyimpan pengaturan: $error'),
+                    ),
+                  );
+                }
+              }
+            : null,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+        activeThumbColor: AppColors.primary,
+      ),
     );
   }
 }

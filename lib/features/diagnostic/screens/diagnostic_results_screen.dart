@@ -95,10 +95,14 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
       );
 
       if (!mounted) return;
+      final activeVehicle = vehiclesProvider.activeVehicle;
+      final hasActiveHealth = activeVehicle?.id == targetVehicleId;
       carStatus.updateCarStatus(
         hasError: results.isNotEmpty || obd.hasCoolantWarning,
         dtcList: results,
         isConnected: obd.isConnected,
+        healthScore: hasActiveHealth ? activeVehicle?.healthScore : null,
+        healthStatus: hasActiveHealth ? activeVehicle?.healthStatus : null,
       );
 
       if (!diagnosticsProvider.syncedToBackend &&
@@ -225,10 +229,14 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
 
       if (!mounted) return;
       if (result.ecuCleared) {
+        final activeVehicle = vehiclesProvider.activeVehicle;
+        final hasActiveHealth = activeVehicle?.id == targetVehicleId;
         carStatus.updateCarStatus(
           hasError: result.remainingDtcs.isNotEmpty || obd.hasCoolantWarning,
           dtcList: result.remainingDtcs,
           isConnected: obd.isConnected,
+          healthScore: hasActiveHealth ? activeVehicle?.healthScore : null,
+          healthStatus: hasActiveHealth ? activeVehicle?.healthStatus : null,
         );
       }
 

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:auto/core/providers/ai_companion_provider.dart';
 import 'package:auto/core/providers/app_providers.dart';
 import 'package:auto/core/providers/auth_provider.dart';
 import 'package:auto/core/providers/obd_connection_provider.dart';
@@ -8,8 +9,11 @@ import 'package:auto/features/diagnostic/screens/diagnostic_screen.dart';
 import 'package:auto/features/home/screens/home_screen.dart';
 import 'package:auto/features/liveData/screens/live_data_screen.dart';
 import 'package:auto/features/settings/screens/settings_screen.dart';
+import 'package:auto/features/shared/widgets/ai%20companion/auri_controller.dart';
 import 'package:auto/features/shared/widgets/app_splash_loading.dart';
 import 'package:auto/features/shared/widgets/bottom_nav_bar.dart';
+import 'package:auto/features/shared/widgets/ai%20companion/floating_ai_companion.dart';
+import 'package:auto/features/shared/widgets/tanya_ai.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -34,17 +38,39 @@ class MainApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: buildAppProviders(navigatorKey: navigatorKey),
-      child: MaterialApp(
-        navigatorKey: navigatorKey,
-        title: 'AUTO Mobile',
-        debugShowCheckedModeBanner: false,
-        theme: ThemeData(
-          fontFamily: 'Manrope',
-          scaffoldBackgroundColor: Colors.white,
-          colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF4599FE)),
-          useMaterial3: true,
+      child: Builder(
+        builder: (context) => MaterialApp(
+          navigatorKey: navigatorKey,
+          navigatorObservers: [context.read<AiCompanionNavigatorObserver>()],
+          title: 'AUTO Mobile',
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData(
+            fontFamily: 'Manrope',
+            scaffoldBackgroundColor: Colors.white,
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: const Color(0xFF4599FE),
+            ),
+            useMaterial3: true,
+          ),
+          builder: (context, child) {
+            final companion = context.watch<AiCompanionProvider>();
+            final auth = context.watch<AuthProvider>();
+            return FloatingAiCompanion(
+              controller: context.read<AuriController>(),
+              enabled: companion.canShow && auth.isLoggedIn,
+              onOpenChat: () async {
+                await showModalBottomSheet<void>(
+                  context: navigatorKey.currentContext!,
+                  isScrollControlled: true,
+                  useSafeArea: true,
+                  builder: (_) => const TanyaAiScreen(),
+                );
+              },
+              child: child ?? const SizedBox.shrink(),
+            );
+          },
+          home: MainScreen(key: MainScreen.mainKey),
         ),
-        home: MainScreen(key: MainScreen.mainKey),
       ),
     );
   }
@@ -78,7 +104,9 @@ class MainScreenState extends State<MainScreen> {
   @override
   void initState() {
     super.initState();
-    unawaited(_bootstrapSession());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_bootstrapSession());
+    });
   }
 
   Future<void> _bootstrapSession() async {
@@ -88,6 +116,7 @@ class MainScreenState extends State<MainScreen> {
 
     await Future.wait<void>([
       obd.ensureSettingsLoaded(),
+      context.read<AiCompanionProvider>().loadSettings(),
       auth.restoreSession(),
       Future<void>.delayed(const Duration(milliseconds: 1200)),
     ]);
@@ -98,6 +127,7 @@ class MainScreenState extends State<MainScreen> {
     } else if (auth.isLoggedIn) {
       unawaited(vehicles.loadSelectedVehicleId());
     }
+    context.read<AiCompanionProvider>().setAppReady(true);
     setState(() => _isAppLoading = false);
   }
 

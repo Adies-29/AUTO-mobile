@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:provider/single_child_widget.dart';
+import 'package:auto/features/shared/widgets/ai%20companion/auri_controller.dart';
+import 'package:auto/features/shared/widgets/ai%20companion/auri_kondisi.dart';
 
 import '../network/api_client.dart';
+import 'ai_companion_provider.dart';
 import 'auth_provider.dart';
 import 'car_status_provider.dart';
 import 'diagnostics_provider.dart';
@@ -18,6 +21,14 @@ List<SingleChildWidget> buildAppProviders({
   GlobalKey<NavigatorState>? navigatorKey,
 }) {
   return [
+    ChangeNotifierProvider<AiCompanionProvider>(
+      create: (_) => AiCompanionProvider(),
+    ),
+    Provider<AiCompanionNavigatorObserver>(
+      create: (context) =>
+          AiCompanionNavigatorObserver(context.read<AiCompanionProvider>()),
+    ),
+    ChangeNotifierProvider<AuriController>(create: (_) => AuriController()),
     ChangeNotifierProvider<AuthService>(create: (_) => AuthService()),
     Provider<ApiClient>(
       create: (_) => ApiClient(),
@@ -40,6 +51,14 @@ List<SingleChildWidget> buildAppProviders({
     ChangeNotifierProvider<CarStatusProvider>(
       create: (_) => CarStatusProvider(),
     ),
+    ChangeNotifierProvider<AuriKondisi>(
+      lazy: false,
+      create: (context) {
+        final condition = AuriKondisi(context.read<AuriController>());
+        condition.attach(context.read<CarStatusProvider>());
+        return condition;
+      },
+    ),
     ChangeNotifierProvider<DiagnosticsProvider>(
       create: (context) =>
           DiagnosticsProvider(apiClient: context.read<ApiClient>()),
@@ -53,6 +72,7 @@ List<SingleChildWidget> buildAppProviders({
         final obdProvider = context.read<ObdConnectionProvider>();
         final diagnosticsProvider = context.read<DiagnosticsProvider>();
         final reminderProvider = context.read<ReminderProvider>();
+        final carStatusProvider = context.read<CarStatusProvider>();
 
         late final VehiclesProvider vehiclesProvider;
         vehiclesProvider = VehiclesProvider(
@@ -61,6 +81,15 @@ List<SingleChildWidget> buildAppProviders({
             await obdProvider.setActiveVehicleId(vehicleId);
             diagnosticsProvider.setActiveVehicleId(vehicleId);
             await reminderProvider.onActiveVehicleChanged(vehicleId);
+            final activeVehicle = vehiclesProvider.activeVehicle;
+            final selectedVehicle = activeVehicle?.id == vehicleId
+                ? activeVehicle
+                : null;
+            carStatusProvider.updateAnomalySeverity(null);
+            carStatusProvider.updateVehicleHealth(
+              healthScore: selectedVehicle?.healthScore,
+              healthStatus: selectedVehicle?.healthStatus,
+            );
           },
         );
 
@@ -107,8 +136,25 @@ List<SingleChildWidget> buildAppProviders({
               alertJson['vehicleId']?.toString() ??
               vehiclesProvider.activeVehicle?.id ??
               '';
+
+          if (vehiclesProvider.activeVehicle?.id == vehicleId) {
+            carStatusProvider.updateAnomalySeverity(
+              AnomalyAlertRecord.fromJson(alertJson).severity,
+            );
+          }
           if (added && vehicleId.isNotEmpty) {
-            unawaited(vehiclesProvider.refreshVehicle(vehicleId));
+            unawaited(() async {
+              final refreshed = await vehiclesProvider.refreshVehicle(
+                vehicleId,
+              );
+              if (refreshed != null &&
+                  vehiclesProvider.activeVehicle?.id == vehicleId) {
+                carStatusProvider.updateVehicleHealth(
+                  healthScore: refreshed.healthScore,
+                  healthStatus: refreshed.healthStatus,
+                );
+              }
+            }());
           }
         });
 

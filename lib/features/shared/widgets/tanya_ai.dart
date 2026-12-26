@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:auto/core/theme/colors.dart';
-import 'package:auto/features/diagnostic/screens/models/dtc_model.dart'; 
+import 'package:auto/features/diagnostic/screens/models/dtc_model.dart';
+import 'package:auto/features/shared/widgets/ai%20companion/auri_character.dart';
+import 'package:auto/features/shared/widgets/ai%20companion/auri_controller.dart';
 
 class TanyaAiScreen extends StatefulWidget {
   final DtcModel? dtcContext; // Jika null, berarti mode umum (dari Settings)
@@ -15,27 +18,26 @@ class _TanyaAiScreenState extends State<TanyaAiScreen> {
   final TextEditingController _controller = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   final List<Map<String, dynamic>> _messages = [];
+  late final AuriController _auriController;
 
   @override
   void initState() {
     super.initState();
+    _auriController = context.read<AuriController>();
+    _auriController.react();
     _initializeChat();
   }
 
   void _initializeChat() {
+    _messages.add({'isUser': false, 'text': AuriController.greeting});
     if (widget.dtcContext != null) {
       // Mode DTC (Dipanggil dari halaman Error/Diagnostic)
       _messages.add({
         'isUser': false,
-        'text': 'Halo! Saya melihat Anda ingin bertanya tentang kode **${widget.dtcContext!.code}** (${widget.dtcContext!.title}).\n\n'
+        'text':
+            'Halo! Saya melihat Anda ingin bertanya tentang kode **${widget.dtcContext!.code}** (${widget.dtcContext!.title}).\n\n'
             'Berdasarkan sistem OBD-II, kode ini menandakan: *${widget.dtcContext!.description}*.\n\n'
             'Apa yang ingin Anda ketahui lebih lanjut tentang kerusakan ini? (Misal: penyebabnya, atau cara memperbaikinya)',
-      });
-    } else {
-      // Mode Umum (Dipanggil dari Settings)
-      _messages.add({
-        'isUser': false,
-        'text': 'Halo! Saya AUTO AI, asisten pintar Anda. Ada yang bisa saya bantu terkait mobil atau kendala OBD-II Anda hari ini?',
       });
     }
   }
@@ -55,10 +57,7 @@ class _TanyaAiScreenState extends State<TanyaAiScreen> {
     Future.delayed(const Duration(milliseconds: 1500), () {
       if (mounted) {
         setState(() {
-          _messages.add({
-            'isUser': false,
-            'text': _generateAiResponse(text),
-          });
+          _messages.add({'isUser': false, 'text': _generateAiResponse(text)});
         });
         _scrollToBottom();
       }
@@ -68,14 +67,20 @@ class _TanyaAiScreenState extends State<TanyaAiScreen> {
   // Simulasi balasan AI (Karena belum menggunakan API OpenAI/Gemini)
   String _generateAiResponse(String userQuery) {
     final query = userQuery.toLowerCase();
-    
+
     // Jika mode DTC
     if (widget.dtcContext != null) {
       if (query.contains('penyebab') || query.contains('kenapa')) {
-        final causes = widget.dtcContext!.possibleCauses?.join('\n- ') ?? 'Tidak diketahui';
+        final causes =
+            widget.dtcContext!.possibleCauses?.join('\n- ') ??
+            'Tidak diketahui';
         return 'Berdasarkan data diagnostik, penyebab umum dari kode ${widget.dtcContext!.code} adalah:\n- $causes';
-      } else if (query.contains('solusi') || query.contains('perbaiki') || query.contains('mengatasi')) {
-        final actions = widget.dtcContext!.suggestedActions?.join('\n- ') ?? 'Segera bawa ke bengkel terdekat.';
+      } else if (query.contains('solusi') ||
+          query.contains('perbaiki') ||
+          query.contains('mengatasi')) {
+        final actions =
+            widget.dtcContext!.suggestedActions?.join('\n- ') ??
+            'Segera bawa ke bengkel terdekat.';
         return 'Berikut adalah tindakan yang disarankan:\n- $actions';
       }
     }
@@ -98,6 +103,7 @@ class _TanyaAiScreenState extends State<TanyaAiScreen> {
 
   @override
   void dispose() {
+    _auriController.rest();
     _controller.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -105,8 +111,11 @@ class _TanyaAiScreenState extends State<TanyaAiScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Scaffold(
-      backgroundColor: const Color(0xFFF7F9FC), // Background abu-abu sangat terang
+      backgroundColor: const Color(
+        0xFFF7F9FC,
+      ), // Background abu-abu sangat terang
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 1,
@@ -148,6 +157,15 @@ class _TanyaAiScreenState extends State<TanyaAiScreen> {
       ),
       body: Column(
         children: [
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            height: keyboardOpen ? 88 : 150,
+            alignment: Alignment.center,
+            child: AuriCharacter(
+              controller: _auriController,
+              size: keyboardOpen ? 72 : 120,
+            ),
+          ),
           // ─────────────────────────────────────────────────────────────
           // Area Chat (Pesan)
           // ─────────────────────────────────────────────────────────────
@@ -189,10 +207,16 @@ class _TanyaAiScreenState extends State<TanyaAiScreen> {
                       onSubmitted: _sendMessage,
                       decoration: InputDecoration(
                         hintText: 'Tanyakan sesuatu...',
-                        hintStyle: const TextStyle(fontFamily: 'Manrope', fontSize: 14),
+                        hintStyle: const TextStyle(
+                          fontFamily: 'Manrope',
+                          fontSize: 14,
+                        ),
                         filled: true,
                         fillColor: const Color(0xFFF2F2F7),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(24),
                           borderSide: BorderSide.none,
@@ -209,7 +233,11 @@ class _TanyaAiScreenState extends State<TanyaAiScreen> {
                         color: AppColors.blueAccent,
                         shape: BoxShape.circle,
                       ),
-                      child: const Icon(Icons.send_rounded, color: Colors.white, size: 20),
+                      child: const Icon(
+                        Icons.send_rounded,
+                        color: Colors.white,
+                        size: 20,
+                      ),
                     ),
                   ),
                 ],

@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:auto/core/providers/auth_provider.dart';
 import 'package:auto/core/providers/car_status_provider.dart';
 import 'package:auto/core/providers/obd_connection_provider.dart';
+import 'package:auto/core/providers/vehicles_provider.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:auto/core/theme/spacing.dart';
 import 'package:auto/features/auth/screens/login_screen.dart';
@@ -42,10 +43,13 @@ class _HomeScreenState extends State<HomeScreen> {
     await obd.connect(obdIp: obdIp, obdPort: obdPort, protocol: protocol);
 
     if (!mounted) return;
+    final activeVehicle = context.read<VehiclesProvider>().activeVehicle;
     carStatus.updateCarStatus(
       hasError: obd.hasCoolantWarning,
       dtcList: const [],
       isConnected: obd.isConnected,
+      healthScore: activeVehicle?.healthScore,
+      healthStatus: activeVehicle?.healthStatus,
     );
   }
 
