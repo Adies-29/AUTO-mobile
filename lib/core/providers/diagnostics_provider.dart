@@ -29,15 +29,14 @@ class DtcLogRecord {
       code: json['code']?.toString().toUpperCase() ?? '',
       description: json['description']?.toString(),
       isResolved: json['isResolved'] == true,
-      detectedAt: DateTime.tryParse(json['detectedAt']?.toString() ?? '') ?? DateTime.now(),
+      detectedAt:
+          DateTime.tryParse(json['detectedAt']?.toString() ?? '') ??
+          DateTime.now(),
       resolvedAt: DateTime.tryParse(json['resolvedAt']?.toString() ?? ''),
     );
   }
 
-  DtcLogRecord copyWith({
-    bool? isResolved,
-    DateTime? resolvedAt,
-  }) {
+  DtcLogRecord copyWith({bool? isResolved, DateTime? resolvedAt}) {
     return DtcLogRecord(
       id: id,
       vehicleId: vehicleId,
@@ -141,7 +140,9 @@ class AnomalyAlertRecord {
       title: json['title']?.toString() ?? '',
       description: json['description']?.toString() ?? '',
       isAcknowledged: json['isAcknowledged'] == true,
-      createdAt: DateTime.tryParse(json['createdAt']?.toString() ?? '') ?? DateTime.now(),
+      createdAt:
+          DateTime.tryParse(json['createdAt']?.toString() ?? '') ??
+          DateTime.now(),
       metricsSnapshot: snapshot,
     );
   }
@@ -167,22 +168,32 @@ class ClearDtcResult {
   final String message;
 }
 
-(String, String) _splitTitleAndDescription(String code, String? rawDescription) {
+(String, String) _splitTitleAndDescription(
+  String code,
+  String? rawDescription,
+) {
   final cleaned = rawDescription?.trim() ?? '';
   if (cleaned.isEmpty) {
-    return ('Kode Error ECU $code', 'Diperlukan pemeriksaan sistem kendaraan via scanner OBD-II');
+    return (
+      'Kode Error ECU $code',
+      'Diperlukan pemeriksaan sistem kendaraan via scanner OBD-II',
+    );
   }
   final separatorIdx = cleaned.indexOf(' — ');
   if (separatorIdx > 0) {
     final title = cleaned.substring(0, separatorIdx).trim();
     final desc = cleaned.substring(separatorIdx + 3).trim();
-    return (title.isNotEmpty ? title : 'Kode Error ECU $code', desc.isNotEmpty ? desc : cleaned);
+    return (
+      title.isNotEmpty ? title : 'Kode Error ECU $code',
+      desc.isNotEmpty ? desc : cleaned,
+    );
   }
   return ('Kode Error ECU $code', cleaned);
 }
 
 class DiagnosticsProvider extends ChangeNotifier {
-  DiagnosticsProvider({ApiClient? apiClient}) : _apiClient = apiClient ?? ApiClient();
+  DiagnosticsProvider({ApiClient? apiClient})
+    : _apiClient = apiClient ?? ApiClient();
 
   final ApiClient _apiClient;
 
@@ -284,10 +295,12 @@ class DiagnosticsProvider extends ChangeNotifier {
         updated = AnomalyAlertRecord.fromJson(response);
       }
 
-      _alertHistory = _alertHistory.map((item) {
-        if (item.id != alertId) return item;
-        return updated ?? item.copyWith(isAcknowledged: true);
-      }).toList(growable: false);
+      _alertHistory = _alertHistory
+          .map((item) {
+            if (item.id != alertId) return item;
+            return updated ?? item.copyWith(isAcknowledged: true);
+          })
+          .toList(growable: false);
 
       if (_latestRealtimeAlert?.id == alertId) {
         _latestRealtimeAlert = null;
@@ -334,10 +347,10 @@ class DiagnosticsProvider extends ChangeNotifier {
 
       final remainingCodes = verifyEcuDtcs != null
           ? (await verifyEcuDtcs())
-              .map((e) => e.trim().toUpperCase())
-              .where((e) => e.isNotEmpty)
-              .toSet()
-              .toList(growable: false)
+                .map((e) => e.trim().toUpperCase())
+                .where((e) => e.isNotEmpty)
+                .toSet()
+                .toList(growable: false)
           : const <String>[];
 
       try {
@@ -347,10 +360,10 @@ class DiagnosticsProvider extends ChangeNotifier {
         );
         final unresolved = rawUnresolved is List
             ? rawUnresolved
-                .whereType<Map<String, dynamic>>()
-                .map(DtcLogRecord.fromJson)
-                .where((r) => !remainingCodes.contains(r.code))
-                .toList(growable: false)
+                  .whereType<Map<String, dynamic>>()
+                  .map(DtcLogRecord.fromJson)
+                  .where((r) => !remainingCodes.contains(r.code))
+                  .toList(growable: false)
             : const <DtcLogRecord>[];
 
         var resolvedCount = 0;
@@ -367,10 +380,7 @@ class DiagnosticsProvider extends ChangeNotifier {
 
         final syncResponse = await _apiClient.post(
           '/api/v1/diagnostics/dtc/sync',
-          body: {
-            'vehicleId': vehicleId,
-            'codes': remainingCodes,
-          },
+          body: {'vehicleId': vehicleId, 'codes': remainingCodes},
         );
 
         double? healthScore;
@@ -396,12 +406,14 @@ class DiagnosticsProvider extends ChangeNotifier {
         }
 
         final now = DateTime.now();
-        _dtcHistory = _dtcHistory.map((item) {
-          if (!item.isResolved && !remainingCodes.contains(item.code)) {
-            return item.copyWith(isResolved: true, resolvedAt: now);
-          }
-          return item;
-        }).toList(growable: false);
+        _dtcHistory = _dtcHistory
+            .map((item) {
+              if (!item.isResolved && !remainingCodes.contains(item.code)) {
+                return item.copyWith(isResolved: true, resolvedAt: now);
+              }
+              return item;
+            })
+            .toList(growable: false);
 
         _lastScannedDtcs = remainingModels;
         _hasCompletedScan = true;
@@ -475,10 +487,7 @@ class DiagnosticsProvider extends ChangeNotifier {
       try {
         final response = await _apiClient.post(
           '/api/v1/diagnostics/dtc/sync',
-          body: {
-            'vehicleId': vehicleId,
-            'codes': codes,
-          },
+          body: {'vehicleId': vehicleId, 'codes': codes},
         );
 
         if (response is Map<String, dynamic>) {
@@ -490,25 +499,29 @@ class DiagnosticsProvider extends ChangeNotifier {
             onHealthUpdated?.call(healthScore, healthStatus);
           }
 
-          final rawActive = response['activeDtcs'] as List<dynamic>? ?? const [];
+          final rawActive =
+              response['activeDtcs'] as List<dynamic>? ?? const [];
           final byCode = <String, DtcLogRecord>{};
           for (final item in rawActive.whereType<Map<String, dynamic>>()) {
             final record = DtcLogRecord.fromJson(item);
             byCode[record.code] = record;
           }
 
-          _lastScannedDtcs = codes.map((code) {
-            final matched = byCode[code];
-            if (matched != null) {
-              return matched.toDtcModel();
-            }
-            return DtcModel(
-              code: code,
-              title: 'Kode Error ECU $code',
-              description: 'Terdeteksi pada ECU kendaraan saat pemindaian OBD-II',
-              status: 'Terkonfirmasi',
-            );
-          }).toList(growable: false);
+          _lastScannedDtcs = codes
+              .map((code) {
+                final matched = byCode[code];
+                if (matched != null) {
+                  return matched.toDtcModel();
+                }
+                return DtcModel(
+                  code: code,
+                  title: 'Kode Error ECU $code',
+                  description:
+                      'Terdeteksi pada ECU kendaraan saat pemindaian OBD-II',
+                  status: 'Terkonfirmasi',
+                );
+              })
+              .toList(growable: false);
 
           _syncedToBackend = true;
           _hasCompletedScan = true;
@@ -566,10 +579,16 @@ class DiagnosticsProvider extends ChangeNotifier {
       final rawAlerts = results[1];
 
       _dtcHistory = rawDtcs is List
-          ? rawDtcs.whereType<Map<String, dynamic>>().map(DtcLogRecord.fromJson).toList()
+          ? rawDtcs
+                .whereType<Map<String, dynamic>>()
+                .map(DtcLogRecord.fromJson)
+                .toList()
           : [];
       _alertHistory = rawAlerts is List
-          ? rawAlerts.whereType<Map<String, dynamic>>().map(AnomalyAlertRecord.fromJson).toList()
+          ? rawAlerts
+                .whereType<Map<String, dynamic>>()
+                .map(AnomalyAlertRecord.fromJson)
+                .toList()
           : [];
     } on ApiException catch (e) {
       _historyErrorMessage = e.message;

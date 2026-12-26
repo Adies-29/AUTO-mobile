@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:provider/single_child_widget.dart';
 import 'package:auto/features/shared/widgets/ai%20companion/auri_controller.dart';
+import 'package:auto/features/shared/widgets/ai%20companion/auri_iseng.dart';
 import 'package:auto/features/shared/widgets/ai%20companion/auri_kondisi.dart';
 
 import '../network/api_client.dart';
@@ -29,6 +30,11 @@ List<SingleChildWidget> buildAppProviders({
           AiCompanionNavigatorObserver(context.read<AiCompanionProvider>()),
     ),
     ChangeNotifierProvider<AuriController>(create: (_) => AuriController()),
+    Provider<AuriIseng>(
+      lazy: false,
+      create: (context) => AuriIseng(context.read<AuriController>()),
+      dispose: (_, auriIseng) => auriIseng.dispose(),
+    ),
     ChangeNotifierProvider<AuthService>(create: (_) => AuthService()),
     Provider<ApiClient>(
       create: (_) => ApiClient(),

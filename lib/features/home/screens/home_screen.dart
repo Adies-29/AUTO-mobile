@@ -9,7 +9,6 @@ import 'package:auto/core/theme/spacing.dart';
 import 'package:auto/features/auth/screens/login_screen.dart';
 import 'package:auto/features/home/widgets/home_app_bar.dart';
 import 'package:auto/features/shared/widgets/dialog_baca_lebih_lanjut.dart';
-import 'package:auto/features/shared/widgets/loading_overlay.dart';
 import 'package:auto/features/shared/widgets/obd_config_sheet.dart';
 import 'package:auto/features/shared/widgets/pilihan_koneksi.dart';
 import 'package:flutter/material.dart';
@@ -83,7 +82,7 @@ class _HomeScreenState extends State<HomeScreen> {
       },
     );
 
-    if (result != null && result.isWifi && mounted) {
+    if (result != null && mounted) {
       await _connectWithConfig(
         obdIp: result.ip,
         obdPort: result.port,
@@ -167,7 +166,7 @@ class _HomeScreenState extends State<HomeScreen> {
         );
     }
 
-    return LoadingOverlay(isLoading: obd.isConnecting, child: content);
+    return content;
   }
 }
 

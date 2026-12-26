@@ -35,7 +35,7 @@ class SettingsScreen extends StatelessWidget {
       },
     );
 
-    if (result != null && result.isWifi && context.mounted) {
+    if (result != null && context.mounted) {
       final obd = context.read<ObdConnectionProvider>();
       final carStatus = context.read<CarStatusProvider>();
       await obd.connect(

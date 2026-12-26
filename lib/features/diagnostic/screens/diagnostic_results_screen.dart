@@ -333,80 +333,6 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
       ),
       body: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: InkWell(
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const Garasi()),
-                );
-              },
-              borderRadius: BorderRadius.circular(14),
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF2F2F7),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.directions_car_outlined,
-                      size: 18,
-                      color: AppColors.primary,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        activeVehicle != null
-                            ? '${activeVehicle.displayName} (${activeVehicle.licensePlate})'
-                            : 'Belum ada mobil aktif — ketuk untuk pilih di Garasi',
-                        style: const TextStyle(
-                          fontFamily: 'Manrope',
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.primary,
-                        ),
-                      ),
-                    ),
-                    if (activeVehicle != null)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: activeVehicle.isCriticalHealth
-                              ? AppColors.anomali.withValues(alpha: 0.14)
-                              : activeVehicle.isWarningHealth
-                              ? const Color(0xFFF59E0B).withValues(alpha: 0.14)
-                              : AppColors.success.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          'Skor ${activeVehicle.healthScore.toStringAsFixed(0)}',
-                          style: TextStyle(
-                            fontFamily: 'Manrope',
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: activeVehicle.isCriticalHealth
-                                ? AppColors.anomali
-                                : activeVehicle.isWarningHealth
-                                ? const Color(0xFFB45309)
-                                : AppColors.success,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
           const SizedBox(height: 16),
           SizedBox(
             width: double.infinity,
@@ -535,65 +461,70 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
           ),
           Padding(
             padding: const EdgeInsets.only(left: 16, right: 16, bottom: 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (currentList.isNotEmpty && obd.isConnected) ...[
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: SizedBox(
-                      width: double.infinity,
-                      height: AppSpacing.buttonHeight,
-                      child: OutlinedButton.icon(
-                        onPressed:
-                            (diagnostics.isScanning ||
-                                diagnostics.isClearingDtcs)
-                            ? null
-                            : _confirmAndClearDtcs,
-                        icon: const Icon(
-                          Icons.cleaning_services_outlined,
-                          size: 18,
-                        ),
-                        label: Text(
-                          diagnostics.isClearingDtcs
-                              ? 'Menghapus DTC...'
-                              : 'Hapus DTC (Mode 04)',
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          backgroundColor: AppColors.anomali.withValues(
-                            alpha: 0.10,
-                          ),
-                          foregroundColor: AppColors.anomali,
-                          side: const BorderSide(
-                            color: AppColors.anomali,
-                            width: 1.2,
-                          ),
-                          shape: const StadiumBorder(),
-                          textStyle: const TextStyle(
-                            fontFamily: 'Manrope',
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
+            child: currentList.isNotEmpty && obd.isConnected
+                ? Row(
+                    children: [
+                      Expanded(
+                        child: SizedBox(
+                          height: AppSpacing.buttonHeight,
+                          child: OutlinedButton.icon(
+                            onPressed:
+                                (diagnostics.isScanning ||
+                                    diagnostics.isClearingDtcs)
+                                ? null
+                                : _confirmAndClearDtcs,
+                            icon: const Icon(
+                              Icons.cleaning_services_outlined,
+                              size: 18,
+                            ),
+                            label: Text(
+                              diagnostics.isClearingDtcs
+                                  ? 'Menghapus...'
+                                  : 'Hapus DTC',
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: AppColors.anomali,
+                              foregroundColor: AppColors.white,
+                              side: BorderSide.none,
+                              shape: const StadiumBorder(),
+                              textStyle: const TextStyle(
+                                fontFamily: 'Manrope',
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                    ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: AppButton(
+                          label: diagnostics.isScanning
+                              ? 'Memindai...'
+                              : 'Scan Ulang',
+                          margin: EdgeInsets.zero,
+                          variant: AppButtonVariant.filled,
+                          onPressed:
+                              (diagnostics.isScanning ||
+                                  diagnostics.isClearingDtcs)
+                              ? null
+                              : _performRealDtcScan,
+                        ),
+                      ),
+                    ],
+                  )
+                : AppButton(
+                    label: diagnostics.isScanning
+                        ? 'Memindai...'
+                        : diagnostics.hasCompletedScan
+                        ? 'Scan Ulang DTC'
+                        : 'Scan DTC',
+                    variant: AppButtonVariant.filled,
+                    onPressed:
+                        (diagnostics.isScanning || diagnostics.isClearingDtcs)
+                        ? null
+                        : _performRealDtcScan,
                   ),
-                  const SizedBox(height: 10),
-                ],
-                AppButton(
-                  label: diagnostics.isScanning
-                      ? 'Memindai...'
-                      : diagnostics.hasCompletedScan
-                      ? 'Scan Ulang DTC'
-                      : 'Scan DTC',
-                  variant: AppButtonVariant.filled,
-                  onPressed:
-                      (diagnostics.isScanning || diagnostics.isClearingDtcs)
-                      ? null
-                      : _performRealDtcScan,
-                ),
-              ],
-            ),
           ),
         ],
       ),

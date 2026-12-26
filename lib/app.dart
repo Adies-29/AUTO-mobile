@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:auto/core/providers/ai_companion_provider.dart';
 import 'package:auto/core/providers/app_providers.dart';
 import 'package:auto/core/providers/auth_provider.dart';
+import 'package:auto/core/providers/obd_connection_provider.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:auto/core/theme/theme.dart';
 import 'package:auto/features/diagnostic/screens/diagnostic_screen.dart';
@@ -36,21 +37,26 @@ class MyApp extends StatelessWidget {
           builder: (context, child) {
             final companion = context.watch<AiCompanionProvider>();
             final auth = context.watch<AuthProvider>();
-            return FloatingAiCompanion(
-              controller: context.read<AuriController>(),
-              enabled: companion.canShow && auth.isLoggedIn,
-              onOpenChat: () async {
-                await showModalBottomSheet<void>(
-                  context: rootNavigatorKey.currentContext!,
-                  isScrollControlled: true,
-                  useSafeArea: true,
-                  builder: (_) => const TanyaAiScreen(),
-                );
-              },
-              child: child ?? const SizedBox.shrink(),
+            final obd = context.watch<ObdConnectionProvider>();
+            return LoadingOverlay(
+              isLoading: obd.isConnecting,
+              child: FloatingAiCompanion(
+                controller: context.read<AuriController>(),
+                autoHideAfter: const Duration(seconds: 15),
+                enabled: companion.canShow && auth.isLoggedIn,
+                onOpenChat: () async {
+                  await showModalBottomSheet<void>(
+                    context: rootNavigatorKey.currentContext!,
+                    isScrollControlled: true,
+                    useSafeArea: true,
+                    builder: (_) => const TanyaAiScreen(),
+                  );
+                },
+                child: child ?? const SizedBox.shrink(),
+              ),
             );
           },
-          home: const LoadingOverlay(isLoading: false, child: MyAppScreen()),
+          home: const MyAppScreen(),
         ),
       ),
     );

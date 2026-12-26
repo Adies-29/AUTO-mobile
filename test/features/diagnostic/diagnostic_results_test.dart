@@ -56,6 +56,11 @@ void main() {
   testWidgets(
     'DiagnosticResultsScreen executes Mode 04 clear flow after confirmation dialog',
     (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
       const vehicleId = '22222222-2222-4222-8222-222222222222';
       final obdService = _FakeObdWifiService();
       var resolvedDtc = false;
@@ -199,13 +204,24 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('P0300'), findsOneWidget);
-      expect(find.text('Hapus DTC (Mode 04)'), findsOneWidget);
+      expect(find.text('B 1234 OBD'), findsNothing);
+      expect(find.text('Hapus DTC'), findsOneWidget);
 
-      await tester.tap(find.text('Hapus DTC (Mode 04)'));
+      final clearButtonCenter = tester.getCenter(find.text('Hapus DTC'));
+      final rescanButtonCenter = tester.getCenter(find.text('Scan Ulang'));
+      expect(clearButtonCenter.dx, lessThan(rescanButtonCenter.dx));
+      expect(clearButtonCenter.dy, closeTo(rescanButtonCenter.dy, 1));
+
+      await tester.tap(find.text('Hapus DTC'));
       await tester.pumpAndSettle();
       expect(find.text('Hapus Kode DTC (Mode 04)?'), findsOneWidget);
 
-      await tester.tap(find.text('Hapus DTC'));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Hapus DTC'),
+        ),
+      );
       await tester.pumpAndSettle();
 
       expect(obdService.clearCalled, isTrue);
@@ -214,8 +230,7 @@ void main() {
         find.text('Mesin Sehat — Tidak Ada\nKode Kerusakan'),
         findsOneWidget,
       );
-      expect(find.text('Skor 100'), findsOneWidget);
-      expect(find.text('Hapus DTC (Mode 04)'), findsNothing);
+      expect(find.text('Hapus DTC'), findsNothing);
 
       await obd.disconnect();
       await tester.pumpWidget(const SizedBox.shrink());

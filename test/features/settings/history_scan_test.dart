@@ -20,6 +20,11 @@ void main() {
   testWidgets(
     'HistoryScanScreen renders acknowledge badges and updates state on Tandai Ditinjau',
     (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
       const vehicleId = '22222222-2222-4222-8222-222222222222';
       var acknowledgedCalled = false;
 
@@ -115,6 +120,20 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      expect(
+        tester
+            .getSize(find.byKey(const ValueKey('history-dtc-segment')))
+            .height,
+        44,
+      );
+      expect(find.text('Belum ada riwayat Kode DTC ECU'), findsOneWidget);
+      expect(find.textContaining('Ringkasan:'), findsNothing);
+      expect(find.text('Indikasi Overheating Mesin'), findsNothing);
+      expect(find.text('1'), findsOneWidget);
+      expect(find.text('0'), findsNothing);
+      await tester.tap(find.text('Anomaly Alert'));
+      await tester.pumpAndSettle();
+
       expect(find.text('Belum Ditinjau'), findsOneWidget);
       expect(find.text('ECT 109.5°C'), findsOneWidget);
       expect(find.text('Tandai Ditinjau'), findsOneWidget);
@@ -125,6 +144,7 @@ void main() {
       expect(acknowledgedCalled, isTrue);
       expect(find.text('Sudah Ditinjau'), findsOneWidget);
       expect(find.text('Tandai Ditinjau'), findsNothing);
+      expect(find.text('1'), findsNothing);
       expect(
         find.text('Alert ditandai sudah ditinjau • Skor kesehatan diperbarui'),
         findsOneWidget,

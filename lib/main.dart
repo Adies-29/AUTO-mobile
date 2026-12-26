@@ -13,6 +13,7 @@ import 'package:auto/features/shared/widgets/ai%20companion/auri_controller.dart
 import 'package:auto/features/shared/widgets/app_splash_loading.dart';
 import 'package:auto/features/shared/widgets/bottom_nav_bar.dart';
 import 'package:auto/features/shared/widgets/ai%20companion/floating_ai_companion.dart';
+import 'package:auto/features/shared/widgets/loading_overlay.dart';
 import 'package:auto/features/shared/widgets/tanya_ai.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
@@ -55,18 +56,23 @@ class MainApp extends StatelessWidget {
           builder: (context, child) {
             final companion = context.watch<AiCompanionProvider>();
             final auth = context.watch<AuthProvider>();
-            return FloatingAiCompanion(
-              controller: context.read<AuriController>(),
-              enabled: companion.canShow && auth.isLoggedIn,
-              onOpenChat: () async {
-                await showModalBottomSheet<void>(
-                  context: navigatorKey.currentContext!,
-                  isScrollControlled: true,
-                  useSafeArea: true,
-                  builder: (_) => const TanyaAiScreen(),
-                );
-              },
-              child: child ?? const SizedBox.shrink(),
+            final obd = context.watch<ObdConnectionProvider>();
+            return LoadingOverlay(
+              isLoading: obd.isConnecting,
+              child: FloatingAiCompanion(
+                controller: context.read<AuriController>(),
+                autoHideAfter: const Duration(seconds: 15),
+                enabled: companion.canShow && auth.isLoggedIn,
+                onOpenChat: () async {
+                  await showModalBottomSheet<void>(
+                    context: navigatorKey.currentContext!,
+                    isScrollControlled: true,
+                    useSafeArea: true,
+                    builder: (_) => const TanyaAiScreen(),
+                  );
+                },
+                child: child ?? const SizedBox.shrink(),
+              ),
             );
           },
           home: MainScreen(key: MainScreen.mainKey),

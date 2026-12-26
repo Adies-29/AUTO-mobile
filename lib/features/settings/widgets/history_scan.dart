@@ -20,6 +20,7 @@ class HistoryScanScreen extends StatefulWidget {
 
 class _HistoryScanScreenState extends State<HistoryScanScreen> {
   String? _resolvedVehicleId;
+  _HistoryCategory _selectedCategory = _HistoryCategory.dtc;
 
   VehicleModel? _findTargetVehicle(VehiclesProvider vehiclesProvider) {
     return widget.vehicle ?? vehiclesProvider.activeVehicle;
@@ -92,6 +93,12 @@ class _HistoryScanScreenState extends State<HistoryScanScreen> {
     final titleVehicle = targetVehicle != null
         ? '${targetVehicle.brand} ${targetVehicle.model}'
         : 'Kendaraan';
+    final unresolvedDtcCount = diagnostics.dtcHistory
+        .where((dtc) => !dtc.isResolved)
+        .length;
+    final unreviewedAlertCount = diagnostics.alertHistory
+        .where((alert) => !alert.isAcknowledged)
+        .length;
 
     return Scaffold(
       backgroundColor: AppColors.white,
@@ -111,12 +118,130 @@ class _HistoryScanScreenState extends State<HistoryScanScreen> {
                 ),
               ),
             )
-          : RefreshIndicator(
-              onRefresh: () => diagnostics.fetchVehicleHistory(
-                _resolvedVehicleId ?? targetVehicle.id,
-              ),
-              child: _buildHistoryList(context, diagnostics, targetVehicle.id),
+          : Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
+                  child: Container(
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: Colors.grey[200],
+                      borderRadius: BorderRadius.circular(22),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _buildCategoryOption(
+                          label: 'Kode DTC ECU',
+                          key: const ValueKey('history-dtc-segment'),
+                          issueCount: unresolvedDtcCount,
+                          isSelected: _selectedCategory == _HistoryCategory.dtc,
+                          onPressed: () {
+                            setState(() {
+                              _selectedCategory = _HistoryCategory.dtc;
+                            });
+                          },
+                        ),
+                        _buildCategoryOption(
+                          label: 'Anomaly Alert',
+                          key: const ValueKey('history-alert-segment'),
+                          issueCount: unreviewedAlertCount,
+                          isSelected:
+                              _selectedCategory == _HistoryCategory.anomaly,
+                          onPressed: () {
+                            setState(() {
+                              _selectedCategory = _HistoryCategory.anomaly;
+                            });
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: RefreshIndicator(
+                    onRefresh: () => diagnostics.fetchVehicleHistory(
+                      _resolvedVehicleId ?? targetVehicle.id,
+                    ),
+                    child: _buildHistoryList(
+                      context,
+                      diagnostics,
+                      targetVehicle.id,
+                    ),
+                  ),
+                ),
+              ],
             ),
+    );
+  }
+
+  Widget _buildCategoryOption({
+    required String label,
+    required Key key,
+    required int issueCount,
+    required bool isSelected,
+    required VoidCallback onPressed,
+  }) {
+    return Expanded(
+      child: Semantics(
+        button: true,
+        selected: isSelected,
+        child: GestureDetector(
+          onTap: onPressed,
+          child: Container(
+            key: key,
+            decoration: BoxDecoration(
+              color: isSelected ? AppColors.black : Colors.transparent,
+              borderRadius: BorderRadius.circular(22),
+            ),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    color: isSelected ? AppColors.white : AppColors.black,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: 'Manrope',
+                    fontSize: 14,
+                  ),
+                ),
+                if (issueCount > 0)
+                  Positioned(
+                    right: 8,
+                    child: Container(
+                      width: 20,
+                      height: 20,
+                      alignment: Alignment.center,
+                      decoration: const BoxDecoration(
+                        color: AppColors.anomali,
+                        shape: BoxShape.circle,
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Padding(
+                          padding: const EdgeInsets.all(2),
+                          child: Text(
+                            issueCount > 99 ? '99+' : '$issueCount',
+                            style: const TextStyle(
+                              fontFamily: 'Manrope',
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -128,8 +253,13 @@ class _HistoryScanScreenState extends State<HistoryScanScreen> {
     final dtcs = diagnostics.dtcHistory;
     final alerts = diagnostics.alertHistory;
 
+    final showingDtcs = _selectedCategory == _HistoryCategory.dtc;
+    final isSelectedHistoryEmpty = showingDtcs ? dtcs.isEmpty : alerts.isEmpty;
+
     if (diagnostics.isLoadingHistory && dtcs.isEmpty && alerts.isEmpty) {
       return ListView(
+        key: PageStorageKey<_HistoryCategory>(_selectedCategory),
+        physics: const AlwaysScrollableScrollPhysics(),
         children: const [
           SizedBox(height: 140),
           Center(child: CircularProgressIndicator()),
@@ -141,6 +271,8 @@ class _HistoryScanScreenState extends State<HistoryScanScreen> {
         dtcs.isEmpty &&
         alerts.isEmpty) {
       return ListView(
+        key: PageStorageKey<_HistoryCategory>(_selectedCategory),
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(24),
         children: [
           const SizedBox(height: 80),
@@ -171,28 +303,41 @@ class _HistoryScanScreenState extends State<HistoryScanScreen> {
       );
     }
 
-    if (dtcs.isEmpty && alerts.isEmpty) {
+    if (isSelectedHistoryEmpty) {
+      final title = showingDtcs
+          ? 'Belum ada riwayat Kode DTC ECU'
+          : 'Belum ada riwayat Anomaly Alert';
+      final description = showingDtcs
+          ? 'Riwayat hasil pemindaian ECU Mode 03 akan tampil di sini.'
+          : 'Riwayat anomali telemetri akan tampil di sini.';
+
       return ListView(
+        key: PageStorageKey<_HistoryCategory>(_selectedCategory),
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(24),
-        children: const [
-          SizedBox(height: 90),
-          Icon(Icons.verified_outlined, size: 64, color: AppColors.success),
-          SizedBox(height: 14),
+        children: [
+          const SizedBox(height: 90),
+          const Icon(
+            Icons.verified_outlined,
+            size: 64,
+            color: AppColors.success,
+          ),
+          const SizedBox(height: 14),
           Text(
-            'Belum ada riwayat DTC atau Anomaly Alert',
+            title,
             textAlign: TextAlign.center,
-            style: TextStyle(
+            style: const TextStyle(
               fontFamily: 'Manrope',
               fontSize: 16,
               fontWeight: FontWeight.bold,
               color: AppColors.primary,
             ),
           ),
-          SizedBox(height: 8),
+          const SizedBox(height: 8),
           Text(
-            'Riwayat hasil pemindaian ECU Mode 03 dan anomali telemetri dari PostgreSQL akan tampil di sini.',
+            description,
             textAlign: TextAlign.center,
-            style: TextStyle(
+            style: const TextStyle(
               fontFamily: 'Manrope',
               fontSize: 13,
               color: AppColors.secondary,
@@ -202,53 +347,12 @@ class _HistoryScanScreenState extends State<HistoryScanScreen> {
       );
     }
 
-    final unresolvedCount = dtcs.where((d) => !d.isResolved).length;
-    final unacknowledgedCount = alerts.where((a) => !a.isAcknowledged).length;
-
-    return ListView(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-      children: [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: const Color(0xFFF2F2F7),
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: Row(
-            children: [
-              const Icon(
-                Icons.analytics_outlined,
-                size: 18,
-                color: AppColors.primary,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Ringkasan: $unresolvedCount DTC Aktif • $unacknowledgedCount Alert Belum Ditinjau',
-                  style: const TextStyle(
-                    fontFamily: 'Manrope',
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primary,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 18),
-        if (dtcs.isNotEmpty) ...[
-          const Text(
-            'Riwayat Kode DTC ECU',
-            style: TextStyle(
-              fontFamily: 'Manrope',
-              fontSize: 15,
-              fontWeight: FontWeight.w800,
-              color: AppColors.black,
-            ),
-          ),
-          const SizedBox(height: 10),
+    if (showingDtcs) {
+      return ListView(
+        key: PageStorageKey<_HistoryCategory>(_selectedCategory),
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        children: [
           for (var i = 0; i < dtcs.length; i++) ...[
             _DtcHistoryItem(
               record: dtcs[i],
@@ -267,33 +371,30 @@ class _HistoryScanScreenState extends State<HistoryScanScreen> {
               const Divider(color: AppColors.border, height: 24),
           ],
         ],
-        if (alerts.isNotEmpty) ...[
-          if (dtcs.isNotEmpty) const SizedBox(height: 24),
-          const Text(
-            'Riwayat Anomaly Alerts',
-            style: TextStyle(
-              fontFamily: 'Manrope',
-              fontSize: 15,
-              fontWeight: FontWeight.w800,
-              color: AppColors.black,
-            ),
+      );
+    }
+
+    return ListView(
+      key: PageStorageKey<_HistoryCategory>(_selectedCategory),
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+      children: [
+        for (var i = 0; i < alerts.length; i++) ...[
+          _AlertHistoryItem(
+            alert: alerts[i],
+            formattedDate: _formatDate(alerts[i].createdAt),
+            isAcknowledging: diagnostics.isAcknowledgingAlert(alerts[i].id),
+            onAcknowledge: () =>
+                _handleAcknowledge(context, alerts[i], vehicleId),
           ),
-          const SizedBox(height: 10),
-          for (var i = 0; i < alerts.length; i++) ...[
-            _AlertHistoryItem(
-              alert: alerts[i],
-              formattedDate: _formatDate(alerts[i].createdAt),
-              isAcknowledging: diagnostics.isAcknowledgingAlert(alerts[i].id),
-              onAcknowledge: () =>
-                  _handleAcknowledge(context, alerts[i], vehicleId),
-            ),
-            if (i < alerts.length - 1) const SizedBox(height: 12),
-          ],
+          if (i < alerts.length - 1) const SizedBox(height: 12),
         ],
       ],
     );
   }
 }
+
+enum _HistoryCategory { dtc, anomaly }
 
 class _DtcHistoryItem extends StatelessWidget {
   const _DtcHistoryItem({
@@ -428,16 +529,20 @@ class _AlertHistoryItem extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                formattedDate,
-                style: const TextStyle(
-                  fontFamily: 'Manrope',
-                  fontSize: 11,
-                  color: AppColors.secondary,
+              Expanded(
+                child: Text(
+                  formattedDate,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 11,
+                    color: AppColors.secondary,
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
