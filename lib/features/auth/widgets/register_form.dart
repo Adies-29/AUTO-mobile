@@ -1,10 +1,8 @@
-import 'dart:async';
-
 import 'package:auto/core/providers/auth_provider.dart';
-import 'package:auto/core/providers/vehicles_provider.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:auto/core/theme/spacing.dart';
 import 'package:auto/features/auth/screens/login_screen.dart';
+import 'package:auto/features/auth/screens/otp_screen.dart';
 import 'package:auto/features/auth/widgets/auth_header.dart';
 import 'package:auto/features/shared/widgets/app_text_field.dart';
 import 'package:flutter/material.dart';
@@ -93,8 +91,11 @@ class _RegisterFormState extends State<RegisterForm> {
 
       if (!mounted) return;
 
-      unawaited(context.read<VehiclesProvider>().fetchVehicles());
-      Navigator.of(context).popUntil((route) => route.isFirst);
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => OtpScreen(email: _emailController.text.trim()),
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
 

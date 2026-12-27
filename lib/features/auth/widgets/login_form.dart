@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:auto/core/network/api_client.dart';
 import 'package:auto/core/providers/auth_provider.dart';
 import 'package:auto/core/providers/vehicles_provider.dart';
 import 'package:auto/services/auth_service.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:auto/core/theme/spacing.dart';
+import 'package:auto/features/auth/screens/otp_screen.dart';
 import 'package:auto/features/auth/screens/register_screen.dart';
 import 'package:auto/features/auth/widgets/google_sign_in_button.dart';
 import 'package:auto/features/shared/widgets/app_text_field.dart';
@@ -65,6 +67,15 @@ class _LoginFormState extends State<LoginForm> {
       }
     } catch (e) {
       if (!mounted) return;
+
+      if (e is ApiException && e.statusCode == 403) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => OtpScreen(email: _emailController.text.trim()),
+          ),
+        );
+        return;
+      }
 
       setState(() {
         _isLoading = false;
