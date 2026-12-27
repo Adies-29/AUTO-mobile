@@ -98,6 +98,16 @@ class _LoginFormState extends State<LoginForm> {
     try {
       final credential = await context.read<AuthService>().signInWithGoogle();
       if (!mounted || credential == null) return;
+      final idToken = await credential.user?.getIdToken();
+      if (!mounted) return;
+      if (idToken == null || idToken.isEmpty) {
+        throw StateError('Firebase tidak mengembalikan ID token');
+      }
+
+      await context.read<AuthProvider>().loginWithGoogle(idToken);
+      if (!mounted) return;
+
+      unawaited(context.read<VehiclesProvider>().fetchVehicles());
 
       if (Navigator.canPop(context)) {
         Navigator.pop(context, true);

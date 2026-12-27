@@ -97,6 +97,51 @@ void main() {
     apiClient.dispose();
   });
 
+  test(
+    'AuthProvider.loginWithGoogle exchanges Firebase token for backend session',
+    () async {
+      final storage = InMemoryTokenStorage();
+      final mockHttp = MockClient((request) async {
+        expect(request.url.path, equals('/api/v1/auth/google'));
+        expect(
+          jsonDecode(request.body),
+          equals({'idToken': 'firebase-id-token'}),
+        );
+        return http.Response(
+          jsonEncode({
+            'accessToken': 'google-access',
+            'refreshToken': 'google-refresh',
+            'user': {
+              'id': '44444444-4444-4444-8444-444444444444',
+              'name': 'Google Driver',
+              'email': 'driver@gmail.com',
+              'role': 'DRIVER',
+              'roles': ['driver'],
+              'permissions': ['vehicle.identify'],
+              'isActive': true,
+            },
+          }),
+          200,
+        );
+      });
+      final apiClient = ApiClient(
+        httpClient: mockHttp,
+        tokenStorage: storage,
+        baseUrlProvider: () => 'http://localhost:3000',
+      );
+      final auth = AuthProvider(apiClient: apiClient);
+
+      await auth.loginWithGoogle('firebase-id-token');
+
+      expect(auth.isLoggedIn, isTrue);
+      expect(auth.accessToken, equals('google-access'));
+      expect(auth.refreshToken, equals('google-refresh'));
+      expect(auth.user?.email, equals('driver@gmail.com'));
+      expect((await storage.readTokens()).accessToken, equals('google-access'));
+      apiClient.dispose();
+    },
+  );
+
   test('AuthProvider.register submits data, detects 409 conflict, and handles OTP or direct token responses', () async {
     final storage = InMemoryTokenStorage();
     final mockHttp = MockClient((request) async {

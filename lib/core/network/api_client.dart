@@ -566,11 +566,13 @@ class ApiClient {
   bool _isExcludedAuthPath(String normalizedPath) {
     final pathOnly = normalizedPath.split('?').first;
     return pathOnly == '/api/v1/auth/login' ||
+        pathOnly == '/api/v1/auth/google' ||
         pathOnly == '/api/v1/auth/register' ||
         pathOnly == '/api/v1/auth/verify-email' ||
         pathOnly == '/api/v1/auth/resend-otp' ||
         pathOnly == '/api/v1/auth/refresh' ||
         pathOnly.endsWith('/auth/login') ||
+        pathOnly.endsWith('/auth/google') ||
         pathOnly.endsWith('/auth/register') ||
         pathOnly.endsWith('/auth/verify-email') ||
         pathOnly.endsWith('/auth/resend-otp') ||

@@ -230,6 +230,26 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  Future<void> loginWithGoogle(String firebaseIdToken) async {
+    final token = firebaseIdToken.trim();
+    if (token.isEmpty) {
+      throw const ApiException(message: 'Firebase ID token tidak ditemukan');
+    }
+
+    _errorMessage = null;
+    try {
+      final response = await _apiClient.post(
+        '/api/v1/auth/google',
+        body: {'idToken': token},
+      );
+      await _applyAuthResponse(response);
+    } on ApiException catch (e) {
+      _errorMessage = e.message;
+      _notify();
+      rethrow;
+    }
+  }
+
   Future<void> verifyEmail(String email, String code) async {
     final trimmedEmail = email.trim();
     final trimmedCode = code.trim();
