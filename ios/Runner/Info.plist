@@ -26,6 +26,10 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>AUTO membutuhkan akses kamera untuk mengambil foto kendaraan guna identifikasi merek dan model secara otomatis.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>AUTO membutuhkan akses galeri foto untuk memilih foto kendaraan guna identifikasi merek dan model secara otomatis.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

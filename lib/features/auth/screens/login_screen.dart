@@ -1,14 +1,23 @@
-import 'package:auto/features/auth/widgets/auto_logo.dart';
-import 'package:auto/features/auth/widgets/login_form.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:auto/core/theme/spacing.dart';
 import 'package:auto/features/auth/widgets/auth_header.dart';
+import 'package:auto/features/auth/widgets/auto_logo.dart';
+import 'package:auto/features/auth/widgets/login_form.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+Future<bool> openLoginScreen(BuildContext context) async {
+  final result = await Navigator.push<bool>(
+    context,
+    MaterialPageRoute(builder: (_) => const LoginScreen()),
+  );
+  return result == true;
+}
 
 class LoginScreen extends StatelessWidget {
-  const LoginScreen({super.key});
+  const LoginScreen({super.key, this.isRootGate = false});
+
+  final bool isRootGate;
 
   @override
   Widget build(BuildContext context) {
@@ -29,7 +38,7 @@ class LoginScreen extends StatelessWidget {
                     ScrollViewKeyboardDismissBehavior.onDrag,
                 padding: const EdgeInsets.symmetric(
                   horizontal: AppSpacing.screenPadding,
-                  vertical: 32,
+                  vertical: 20,
                 ),
                 child: ConstrainedBox(
                   constraints: BoxConstraints(minHeight: minHeight),
@@ -37,16 +46,17 @@ class LoginScreen extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      const SizedBox(height: 8),
                       const Center(child: AutoLogo()),
                       const SizedBox(height: 24),
                       const AuthHeader(
                         title: 'Masuk',
-                        subtitle: 'Selamat datang kembali',
+                        subtitle: 'Selamat datang kembali di AUTO',
                         titleColor: AppColors.white,
                         subtitleColor: AppColors.statusGrey,
                       ),
                       const SizedBox(height: 28),
-                      const LoginForm(),
+                      LoginForm(isRootGate: isRootGate),
                     ],
                   ),
                 ),

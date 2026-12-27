@@ -1,96 +1,295 @@
+import 'package:auto/core/providers/car_status_provider.dart';
+import 'package:auto/core/providers/diagnostics_provider.dart';
+import 'package:auto/core/providers/obd_connection_provider.dart';
+import 'package:auto/core/providers/vehicles_provider.dart';
 import 'package:auto/core/theme/colors.dart';
-import 'package:auto/features/diagnostic/screens/models/dtc_model.dart';
-import 'package:auto/features/shared/widgets/app_button.dart';
-import 'package:auto/features/shared/widgets/dtc_card.dart';
-import 'package:flutter/material.dart';
-import 'package:auto/features/shared/widgets/tanya_ai.dart';
+import 'package:auto/core/theme/spacing.dart';
 import 'package:auto/features/diagnostic/screens/diagnostic_detail.dart';
 import 'package:auto/features/diagnostic/screens/dialog_pengertian_diag.dart';
-import 'package:auto/features/shared/widgets/loading_dialog.dart';
-import 'package:provider/provider.dart';
-import 'package:auto/core/providers/car_status_provider.dart';
+import 'package:auto/features/diagnostic/screens/models/dtc_model.dart';
+import 'package:auto/features/settings/widgets/garasi.dart';
+import 'package:auto/features/settings/widgets/history_scan.dart';
+import 'package:auto/features/shared/widgets/app_button.dart';
 import 'package:auto/features/shared/widgets/bottom_nav_bar.dart';
+import 'package:auto/features/shared/widgets/dtc_card.dart';
+import 'package:auto/features/shared/widgets/tanya_ai.dart';
 import 'package:auto/main.dart';
-import 'package:auto/features/diagnostic/screens/models/dummy_dtc_data.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 class DiagnosticResultsScreen extends StatefulWidget {
-  final List<DtcModel>? dtcList; 
-  final bool isTab; 
+  final List<DtcModel>? dtcList;
+  final bool isTab;
 
-  const DiagnosticResultsScreen({
-    super.key, 
-    this.dtcList, 
-    this.isTab = false, 
-  });
+  const DiagnosticResultsScreen({super.key, this.dtcList, this.isTab = false});
 
   @override
-  State<DiagnosticResultsScreen> createState() => _DiagnosticResultsScreenState();
+  State<DiagnosticResultsScreen> createState() =>
+      _DiagnosticResultsScreenState();
 }
 
 class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
-  late List<DtcModel> _currentList;
+  Future<void> _performRealDtcScan() async {
+    final obd = context.read<ObdConnectionProvider>();
+    final vehiclesProvider = context.read<VehiclesProvider>();
+    final diagnosticsProvider = context.read<DiagnosticsProvider>();
+    final carStatus = context.read<CarStatusProvider>();
 
-  @override
-  void initState() {
-    super.initState();
-    if (widget.dtcList != null) {
-      _currentList = widget.dtcList!;
-    } else {
-      _currentList = [];
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _performScan();
-      });
+    if (!obd.isConnected) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Adapter OBD-II belum terhubung. Hubungkan Wi-Fi OBD-II di tab Home terlebih dahulu.',
+            ),
+          ),
+        );
+      return;
+    }
+
+    final targetVehicleId =
+        vehiclesProvider.activeVehicle?.id ??
+        vehiclesProvider.selectedVehicleId;
+    if (targetVehicleId == null || targetVehicleId.isEmpty) {
+      final openGarage = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Pilih Mobil Aktif'),
+          content: const Text(
+            'Silakan pilih atau daftarkan mobil di Garasi terlebih dahulu sebelum memindai DTC.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Batal'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Buka Garasi'),
+            ),
+          ],
+        ),
+      );
+
+      if (openGarage == true && mounted) {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const Garasi()),
+        );
+      }
+      return;
+    }
+
+    try {
+      final results = await diagnosticsProvider.scanAndSyncDtcs(
+        vehicleId: targetVehicleId,
+        readEcuDtcs: obd.scanDtcs,
+        onHealthUpdated: (healthScore, healthStatus) {
+          vehiclesProvider.updateVehicleHealth(
+            targetVehicleId,
+            healthScore: healthScore,
+            healthStatus: healthStatus,
+          );
+        },
+      );
+
+      if (!mounted) return;
+      final activeVehicle = vehiclesProvider.activeVehicle;
+      final hasActiveHealth = activeVehicle?.id == targetVehicleId;
+      carStatus.updateCarStatus(
+        hasError: results.isNotEmpty || obd.hasCoolantWarning,
+        dtcList: results,
+        isConnected: obd.isConnected,
+        healthScore: hasActiveHealth ? activeVehicle?.healthScore : null,
+        healthStatus: hasActiveHealth ? activeVehicle?.healthStatus : null,
+      );
+
+      if (!diagnosticsProvider.syncedToBackend &&
+          diagnosticsProvider.scanErrorMessage != null) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text(diagnosticsProvider.scanErrorMessage!)),
+          );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('Gagal memindai DTC Mode 03: $e')),
+        );
     }
   }
 
-  void _performScan() async {
-    showLoadingDialog(context);
-    await Future.delayed(const Duration(seconds: 2));
+  Future<void> _confirmAndClearDtcs() async {
+    final obd = context.read<ObdConnectionProvider>();
+    final vehiclesProvider = context.read<VehiclesProvider>();
+    final diagnosticsProvider = context.read<DiagnosticsProvider>();
+    final carStatus = context.read<CarStatusProvider>();
 
-    if (!mounted) return;
-    Navigator.pop(context);
+    if (!obd.isConnected) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Adapter OBD-II belum terhubung. Hubungkan Wi-Fi OBD-II terlebih dahulu.',
+            ),
+          ),
+        );
+      return;
+    }
 
-    final isError = DateTime.now().millisecond % 2 == 0;
+    final targetVehicleId =
+        vehiclesProvider.activeVehicle?.id ??
+        vehiclesProvider.selectedVehicleId;
+    if (targetVehicleId == null || targetVehicleId.isEmpty) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Pilih mobil aktif di Garasi terlebih dahulu.'),
+          ),
+        );
+      return;
+    }
 
-    if (isError) {
-      // 👇 Ambil data dari file pusat 👇
-      final dummyData = DummyDtcData.engineErrors;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text(
+          'Hapus Kode DTC (Mode 04)?',
+          style: TextStyle(
+            fontFamily: 'Manrope',
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            color: AppColors.primary,
+          ),
+        ),
+        content: const Text(
+          'Perintah Mode 04 akan mereset memori kode error & lampu Check Engine pada ECU, lalu menyinkronkan status DTC di server menjadi RESOLVED. Lanjutkan?',
+          style: TextStyle(
+            fontFamily: 'Manrope',
+            fontSize: 13,
+            color: AppColors.secondary,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text(
+              'Batal',
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                color: AppColors.secondary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.anomali,
+              foregroundColor: AppColors.white,
+              elevation: 0,
+            ),
+            child: const Text(
+              'Hapus DTC',
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
 
-      Provider.of<CarStatusProvider>(context, listen: false)
-          .updateCarStatus(hasError: true, dtcList: dummyData, isConnected: true);
+    if (confirmed != true || !mounted) return;
 
-      setState(() => _currentList = dummyData);
-    } else {
-      Provider.of<CarStatusProvider>(context, listen: false)
-          .updateCarStatus(hasError: false, dtcList: [], isConnected: true);
+    try {
+      final result = await diagnosticsProvider.clearAndSyncDtcs(
+        vehicleId: targetVehicleId,
+        clearEcuDtcs: obd.clearDtcs,
+        onHealthUpdated: (healthScore, healthStatus) {
+          vehiclesProvider.updateVehicleHealth(
+            targetVehicleId,
+            healthScore: healthScore,
+            healthStatus: healthStatus,
+          );
+        },
+        onVehicleHealthChanged: (id) async {
+          await vehiclesProvider.refreshVehicle(id);
+        },
+      );
 
-      setState(() => _currentList = []);
+      if (!mounted) return;
+      if (result.ecuCleared) {
+        final activeVehicle = vehiclesProvider.activeVehicle;
+        final hasActiveHealth = activeVehicle?.id == targetVehicleId;
+        carStatus.updateCarStatus(
+          hasError: result.remainingDtcs.isNotEmpty || obd.hasCoolantWarning,
+          dtcList: result.remainingDtcs,
+          isConnected: obd.isConnected,
+          healthScore: hasActiveHealth ? activeVehicle?.healthScore : null,
+          healthStatus: hasActiveHealth ? activeVehicle?.healthStatus : null,
+        );
+      }
+
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(result.message)));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('Gagal menghapus DTC Mode 04: $e')),
+        );
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    bool isNormal = _currentList.isEmpty;
+    final diagnostics = context.watch<DiagnosticsProvider>();
+    final vehiclesProvider = context.watch<VehiclesProvider>();
+    final obd = context.watch<ObdConnectionProvider>();
+    final activeVehicle = vehiclesProvider.activeVehicle;
 
-    final confirmed = _currentList.where((d) => d.status == 'Terkonfirmasi').toList();
-    final pending = _currentList.where((d) => d.status == 'Pending').toList();
-    final permanent = _currentList.where((d) => d.status == 'Permanent').toList();
+    final List<DtcModel> currentList = diagnostics.hasCompletedScan
+        ? diagnostics.lastScannedDtcs
+        : (widget.dtcList ?? const []);
+    final bool showHealthyAfterScan =
+        diagnostics.hasCompletedScan && currentList.isEmpty;
+    final bool showReadyPrompt =
+        !diagnostics.hasCompletedScan && widget.dtcList == null;
+
+    final confirmed = currentList
+        .where((d) => d.status == 'Terkonfirmasi')
+        .toList();
+    final pending = currentList.where((d) => d.status == 'Pending').toList();
+    final permanent = currentList
+        .where((d) => d.status == 'Permanent')
+        .toList();
 
     return Scaffold(
       backgroundColor: AppColors.background,
-      
-      // 👇 PERBAIKAN: AppBar SELALU MUNCUL 👇
       appBar: AppBar(
-        // Sembunyikan tombol back HANYA jika ini adalah tab
         automaticallyImplyLeading: false,
-        leading: widget.isTab ? null : IconButton(
-          onPressed: () => Navigator.pop(context),
-          icon: const Icon(Icons.arrow_back),
-        ),
+        leading: widget.isTab
+            ? null
+            : IconButton(
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.arrow_back),
+              ),
         title: const Text(
           'Diagnostic',
           style: TextStyle(
-            fontFamily: 'Manrope', 
+            fontFamily: 'Manrope',
             fontWeight: FontWeight.bold,
             fontSize: 18,
           ),
@@ -99,57 +298,103 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
         backgroundColor: AppColors.background,
         foregroundColor: AppColors.primary,
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 16.0),
-            child: IconButton(
-              icon: const Icon(Icons.help_outline, color: Colors.black, size: 28),
+          if (activeVehicle != null)
+            IconButton(
+              tooltip: 'Riwayat Scan',
+              icon: const Icon(Icons.history, color: Colors.black, size: 26),
               onPressed: () {
                 Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (context) => const DialogPengertianDiag()),
+                  MaterialPageRoute(
+                    builder: (_) => HistoryScanScreen(vehicle: activeVehicle),
+                  ),
+                );
+              },
+            ),
+          Padding(
+            padding: const EdgeInsets.only(right: 16.0),
+            child: IconButton(
+              icon: const Icon(
+                Icons.help_outline,
+                color: Colors.black,
+                size: 28,
+              ),
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => const DialogPengertianDiag(),
+                  ),
                 );
               },
             ),
           ),
         ],
       ),
-
       body: Column(
         children: [
           const SizedBox(height: 16),
-          Container(
+          SizedBox(
             width: double.infinity,
             child: Column(
               children: [
                 Container(
-                  width: 120,
-                  height: 120,
+                  width: 116,
+                  height: 116,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: isNormal 
-                        ? AppColors.success.withValues(alpha: 0.15)
-                        : AppColors.anomali.withValues(alpha: 0.15),
+                    color:
+                        (showReadyPrompt
+                                ? AppColors.blue
+                                : currentList.isEmpty
+                                ? AppColors.success
+                                : AppColors.anomali)
+                            .withValues(alpha: 0.15),
                   ),
                   child: Container(
                     margin: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: isNormal 
-                          ? AppColors.success.withValues(alpha: 0.25)
-                          : AppColors.anomali.withValues(alpha: 0.25),
+                      color:
+                          (showReadyPrompt
+                                  ? AppColors.blue
+                                  : currentList.isEmpty
+                                  ? AppColors.success
+                                  : AppColors.anomali)
+                              .withValues(alpha: 0.25),
                     ),
-                    child: Icon(
-                      isNormal ? Icons.check : Icons.warning_rounded,
-                      size: 48,
-                      color: isNormal ? AppColors.success : AppColors.anomali,
-                    ),
+                    child:
+                        (diagnostics.isScanning || diagnostics.isClearingDtcs)
+                        ? const Padding(
+                            padding: EdgeInsets.all(22),
+                            child: CircularProgressIndicator(strokeWidth: 3),
+                          )
+                        : Icon(
+                            showReadyPrompt
+                                ? Icons.qr_code_scanner_rounded
+                                : currentList.isEmpty
+                                ? Icons.check
+                                : Icons.warning_rounded,
+                            size: 46,
+                            color: showReadyPrompt
+                                ? AppColors.blue
+                                : currentList.isEmpty
+                                ? AppColors.success
+                                : AppColors.anomali,
+                          ),
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 14),
                 Text(
-                  isNormal 
-                      ? 'Tidak ada anomali\natau masalah ditemukan'
-                      : '${_currentList.length} Masalah ditemukan',
+                  diagnostics.isClearingDtcs
+                      ? 'Menghapus DTC ECU (Mode 04)...'
+                      : diagnostics.isScanning
+                      ? 'Memindai ECU (Mode 03)...'
+                      : showReadyPrompt
+                      ? 'Siap Memindai ECU\nTekan Scan DTC di bawah'
+                      : showHealthyAfterScan || currentList.isEmpty
+                      ? 'Mesin Sehat — Tidak Ada\nKode Kerusakan'
+                      : '${currentList.length} Kode Kerusakan\nDitemukan',
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     fontFamily: 'Manrope',
@@ -158,63 +403,144 @@ class _DiagnosticResultsScreenState extends State<DiagnosticResultsScreen> {
                     color: AppColors.primary,
                   ),
                 ),
+                if (diagnostics.hasCompletedScan &&
+                    !diagnostics.syncedToBackend &&
+                    diagnostics.scanErrorMessage != null) ...[
+                  const SizedBox(height: 8),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: Text(
+                      diagnostics.scanErrorMessage!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFFB45309),
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
-          const SizedBox(height: 16),
-          
+          const SizedBox(height: 14),
           Expanded(
-            child: isNormal
-                ? const SizedBox() 
+            child: currentList.isEmpty
+                ? const SizedBox()
                 : ListView(
-                    padding: const EdgeInsets.symmetric(horizontal: 0),
+                    padding: EdgeInsets.zero,
                     children: [
                       if (confirmed.isNotEmpty)
                         ExpansionTile(
-                          title: Text('Terkonfirmasi DTC (${confirmed.length})'),
+                          title: Text(
+                            'Terkonfirmasi DTC (${confirmed.length})',
+                          ),
                           initiallyExpanded: true,
-                          children: confirmed.map((dtc) => _buildDtcCard(context, dtc)).toList(),
+                          children: confirmed
+                              .map((dtc) => _buildDtcCard(context, dtc))
+                              .toList(),
                         ),
                       if (pending.isNotEmpty)
                         ExpansionTile(
                           title: Text('Pending DTC (${pending.length})'),
-                          children: pending.map((dtc) => _buildDtcCard(context, dtc)).toList(),
+                          children: pending
+                              .map((dtc) => _buildDtcCard(context, dtc))
+                              .toList(),
                         ),
                       if (permanent.isNotEmpty)
                         ExpansionTile(
                           title: Text('Permanent DTC (${permanent.length})'),
-                          children: permanent.map((dtc) => _buildDtcCard(context, dtc)).toList(),
+                          children: permanent
+                              .map((dtc) => _buildDtcCard(context, dtc))
+                              .toList(),
                         ),
                       const SizedBox(height: 24),
                     ],
                   ),
           ),
-          
           Padding(
             padding: const EdgeInsets.only(left: 16, right: 16, bottom: 16),
-            child: AppButton(
-              label: 'Scan Ulang',
-              variant: AppButtonVariant.filled,
-              onPressed: _performScan,
-            ),
+            child: currentList.isNotEmpty && obd.isConnected
+                ? Row(
+                    children: [
+                      Expanded(
+                        child: SizedBox(
+                          height: AppSpacing.buttonHeight,
+                          child: OutlinedButton.icon(
+                            onPressed:
+                                (diagnostics.isScanning ||
+                                    diagnostics.isClearingDtcs)
+                                ? null
+                                : _confirmAndClearDtcs,
+                            icon: const Icon(
+                              Icons.cleaning_services_outlined,
+                              size: 18,
+                            ),
+                            label: Text(
+                              diagnostics.isClearingDtcs
+                                  ? 'Menghapus...'
+                                  : 'Hapus DTC',
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: AppColors.anomali,
+                              foregroundColor: AppColors.white,
+                              side: BorderSide.none,
+                              shape: const StadiumBorder(),
+                              textStyle: const TextStyle(
+                                fontFamily: 'Manrope',
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: AppButton(
+                          label: diagnostics.isScanning
+                              ? 'Memindai...'
+                              : 'Scan Ulang',
+                          margin: EdgeInsets.zero,
+                          variant: AppButtonVariant.filled,
+                          onPressed:
+                              (diagnostics.isScanning ||
+                                  diagnostics.isClearingDtcs)
+                              ? null
+                              : _performRealDtcScan,
+                        ),
+                      ),
+                    ],
+                  )
+                : AppButton(
+                    label: diagnostics.isScanning
+                        ? 'Memindai...'
+                        : diagnostics.hasCompletedScan
+                        ? 'Scan Ulang DTC'
+                        : 'Scan DTC',
+                    variant: AppButtonVariant.filled,
+                    onPressed:
+                        (diagnostics.isScanning || diagnostics.isClearingDtcs)
+                        ? null
+                        : _performRealDtcScan,
+                  ),
           ),
         ],
       ),
-
-      // BottomNavBar TETAP disembunyikan jika dipanggil di dalam tab (agar tidak dobel)
-      bottomNavigationBar: widget.isTab ? null : BottomNavBar(
-        currentIndex: 2, 
-        onTap: (index) {
-          if (index == 2) {
-            Navigator.pop(context);
-          } else {
-            Navigator.popUntil(context, (route) => route.isFirst); 
-            MainScreen.mainKey.currentState?.setState(() {
-              MainScreen.mainKey.currentState!.currentIndex = index;
-            });
-          }
-        },
-      ),
+      bottomNavigationBar: widget.isTab
+          ? null
+          : BottomNavBar(
+              currentIndex: 2,
+              onTap: (index) {
+                if (index == 2) {
+                  Navigator.pop(context);
+                } else {
+                  Navigator.popUntil(context, (route) => route.isFirst);
+                  MainScreen.mainKey.currentState?.selectTab(index);
+                }
+              },
+            ),
     );
   }
 

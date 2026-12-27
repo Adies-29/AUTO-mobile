@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class ObdConnectionSettings {
@@ -10,11 +11,22 @@ class ObdConnectionSettings {
     this.protocol = defaultProtocol,
   });
 
+  factory ObdConnectionSettings.defaults() {
+    return ObdConnectionSettings(backendBaseUrl: platformDefaultBackendBaseUrl);
+  }
+
   static const String defaultObdIp = '192.168.0.10';
   static const int defaultObdPort = 35000;
   static const String defaultBackendBaseUrl = 'http://10.0.2.2:3000';
   static const String defaultVehicleId = '22222222-2222-4222-8222-222222222222';
   static const String defaultProtocol = 'Auto';
+
+  static String get platformDefaultBackendBaseUrl {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      return defaultBackendBaseUrl;
+    }
+    return 'http://localhost:3000';
+  }
 
   static const String _keyObdIp = 'obd_wifi_ip';
   static const String _keyObdPort = 'obd_wifi_port';
@@ -73,13 +85,13 @@ class ObdConnectionSettings {
       return ObdConnectionSettings(
         obdIp: prefs.getString(_keyObdIp) ?? defaultObdIp,
         obdPort: prefs.getInt(_keyObdPort) ?? defaultObdPort,
-        backendBaseUrl: prefs.getString(_keyBackendUrl) ?? defaultBackendBaseUrl,
+        backendBaseUrl: prefs.getString(_keyBackendUrl) ?? platformDefaultBackendBaseUrl,
         vehicleId: prefs.getString(_keyVehicleId) ?? defaultVehicleId,
         bindWifiSocket: prefs.getBool(_keyBindWifi) ?? true,
         protocol: prefs.getString(_keyProtocol) ?? defaultProtocol,
       );
     } catch (_) {
-      return const ObdConnectionSettings();
+      return ObdConnectionSettings.defaults();
     }
   }
 

@@ -21,11 +21,25 @@ class ObdConnectionProvider extends ChangeNotifier {
   ObdConnectionProvider({
     ObdWifiService? obdWifiService,
     TelemetrySyncService? telemetrySyncService,
-  }) : _obdWifiService = obdWifiService ?? ObdWifiService() {
+    String? Function()? tokenProvider,
+    String? Function()? userRoleProvider,
+    Future<bool> Function()? tokenRefreshHandler,
+    Future<void> Function()? onAuthExpired,
+    void Function(Map<String, dynamic> alert)? onAnomalyAlert,
+  })  : _obdWifiService = obdWifiService ?? ObdWifiService(),
+        _onAnomalyAlertHandler = onAnomalyAlert {
     _syncService = telemetrySyncService ??
         TelemetrySyncService(
+          tokenProvider: tokenProvider,
+          userRoleProvider: userRoleProvider,
+          tokenRefreshHandler: tokenRefreshHandler,
+          onAuthExpired: onAuthExpired,
           onStatusChanged: _handleSyncStatusChanged,
+          onAnomalyAlert: _handleAnomalyAlertFromSync,
         );
+    if (telemetrySyncService != null) {
+      _syncService.attachAnomalyAlertHandler(_handleAnomalyAlertFromSync);
+    }
 
     _telemetrySub = _obdWifiService.telemetryStream.listen(_handleTelemetryData);
     _rawLogsSub = _obdWifiService.rawLogsStream.listen(_handleRawLogsUpdated);
@@ -34,12 +48,13 @@ class ObdConnectionProvider extends ChangeNotifier {
 
   final ObdWifiService _obdWifiService;
   late final TelemetrySyncService _syncService;
+  void Function(Map<String, dynamic> alert)? _onAnomalyAlertHandler;
 
   StreamSubscription<ObdTelemetryData>? _telemetrySub;
   StreamSubscription<List<ObdRawLogEntry>>? _rawLogsSub;
   StreamSubscription<Object>? _errorSub;
 
-  ObdConnectionSettings _settings = const ObdConnectionSettings();
+  ObdConnectionSettings _settings = ObdConnectionSettings.defaults();
   ObdConnectionState _state = ObdConnectionState.disconnected;
   ObdTelemetryData? _latestTelemetry;
   List<ObdRawLogEntry> _rawLogs = const [];
@@ -66,6 +81,49 @@ class ObdConnectionProvider extends ChangeNotifier {
   bool get hasCoolantWarning {
     final coolant = _latestTelemetry?.coolantTempC;
     return coolant != null && coolant >= 105.0;
+  }
+
+  void attachTokenProvider(String? Function() provider) {
+    _syncService.attachTokenProvider(provider);
+  }
+
+  void attachUserRoleProvider(String? Function() provider) {
+    _syncService.attachUserRoleProvider(provider);
+  }
+
+  void attachTokenRefreshHandler(Future<bool> Function()? handler) {
+    _syncService.attachTokenRefreshHandler(handler);
+  }
+
+  void attachAuthExpiredHandler(Future<void> Function()? handler) {
+    _syncService.attachAuthExpiredHandler(handler);
+  }
+
+  void attachAnomalyAlertHandler(void Function(Map<String, dynamic> alert)? handler) {
+    _onAnomalyAlertHandler = handler;
+  }
+
+  void _handleAnomalyAlertFromSync(Map<String, dynamic> alert) {
+    if (_disposed) return;
+    _onAnomalyAlertHandler?.call(alert);
+  }
+
+  Future<void> setActiveVehicleId(String vehicleId) async {
+    await ensureSettingsLoaded();
+    final trimmed = vehicleId.trim();
+    if (trimmed.isEmpty || _settings.vehicleId == trimmed) {
+      return;
+    }
+    await updateSettings(_settings.copyWith(vehicleId: trimmed));
+  }
+
+  Future<List<String>> scanDtcs() => _obdWifiService.scanDtcs();
+
+  Future<bool> clearDtcs() => _obdWifiService.clearDtcs();
+
+  Future<String?> readVin() async {
+    if (!isConnected) return null;
+    return _obdWifiService.readVin();
   }
 
   Future<void> ensureSettingsLoaded() async {

@@ -1,7 +1,9 @@
 import 'package:auto/core/theme/colors.dart';
+import 'package:auto/core/providers/vehicles_provider.dart';
 import 'package:auto/features/shared/widgets/app_button.dart';
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart'; // 👈 Import url_launcher
+import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class DtcCard extends StatelessWidget {
   final String code;
@@ -22,9 +24,16 @@ class DtcCard extends StatelessWidget {
   });
 
   // 👇 Fungsi untuk membuka Google Search 👇
-  Future<void> _searchOnGoogle() async {
-    // Membuat query pencarian, contoh: "OBD2 P03200 Engine Temp"
-    final query = Uri.encodeComponent('OBD2 $code $title kerusakan mobil');
+  Future<void> _searchOnGoogle(BuildContext context) async {
+    final activeVehicle = context.read<VehiclesProvider>().activeVehicle;
+    final searchTerms = [
+      'OBD2',
+      code,
+      title,
+      'kerusakan',
+      if (activeVehicle != null) activeVehicle.displayTitle,
+    ].where((term) => term.trim().isNotEmpty).join(' ');
+    final query = Uri.encodeComponent(searchTerms);
     final url = Uri.parse('https://www.google.com/search?q=$query');
 
     if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
@@ -61,7 +70,10 @@ class DtcCard extends StatelessWidget {
                 Row(
                   children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
                       decoration: BoxDecoration(
                         color: AppColors.primary.withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(8),
@@ -75,7 +87,7 @@ class DtcCard extends StatelessWidget {
                           color: AppColors.primary,
                         ),
                       ),
-                    )
+                    ),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -105,7 +117,7 @@ class DtcCard extends StatelessWidget {
                         label: 'Cari Informasi',
                         variant: AppButtonVariant.link,
                         // 👇 Panggil fungsi Google Search di sini 👇
-                        onPressed: _searchOnGoogle, 
+                        onPressed: () => _searchOnGoogle(context),
                       ),
                     ),
                     const SizedBox(width: 8),

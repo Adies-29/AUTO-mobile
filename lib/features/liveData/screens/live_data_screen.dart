@@ -2,6 +2,7 @@ import 'package:auto/core/obd/obd_telemetry_model.dart';
 import 'package:auto/core/providers/car_status_provider.dart';
 import 'package:auto/core/providers/obd_connection_provider.dart';
 import 'package:auto/core/theme/colors.dart';
+import 'package:auto/features/liveData/screens/live_sensor_detail_screen.dart';
 import 'package:auto/features/shared/widgets/app_search_bar.dart';
 import 'package:auto/features/shared/widgets/my_app_bar.dart';
 import 'package:auto/features/shared/widgets/not_connected_state.dart';
@@ -82,6 +83,20 @@ class LiveDataScreenState extends State<LiveDataScreen> {
     ];
   }
 
+  void _openDetail(Map<String, String> sensor) {
+    final pid = sensor['pid']!;
+    final spec = SensorSpec.byPid[pid.substring(0, 4)];
+    if (spec == null) return;
+    FocusScope.of(context).unfocus();
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            LiveSensorDetailScreen(pid: pid, name: sensor['name']!, spec: spec),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final obd = context.watch<ObdConnectionProvider>();
@@ -110,8 +125,7 @@ class LiveDataScreenState extends State<LiveDataScreen> {
         appBar: appBar,
         body: const NotConnectedState(
           icon: Icons.monitor_heart_outlined,
-          message:
-              'Hubungkan mobil anda terlebih dahulu untuk melihat data sensor secara real-time.',
+          message: 'Hubungkan mobil anda terlebih dahulu untuk melihat data sensor secara real-time.',
         ),
       );
     }
@@ -143,7 +157,9 @@ class LiveDataScreenState extends State<LiveDataScreen> {
                     fontFamily: 'Manrope',
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
-                    color: obd.isConnected ? AppColors.success : AppColors.secondary,
+                    color: obd.isConnected
+                        ? AppColors.success
+                        : AppColors.secondary,
                   ),
                 ),
                 const ObdSyncStatusBadge(),
@@ -169,7 +185,10 @@ class LiveDataScreenState extends State<LiveDataScreen> {
                   )
                 : ListView.builder(
                     itemCount: rows.length,
-                    itemBuilder: (_, i) => SensorsRow(sensor: rows[i]),
+                    itemBuilder: (_, i) => InkWell(
+                      onTap: () => _openDetail(rows[i]),
+                      child: SensorsRow(sensor: rows[i]),
+                    ),
                   ),
           ),
         ],
@@ -192,10 +211,7 @@ class HeaderRow extends StatelessWidget {
         children: [
           Expanded(flex: 3, child: HeaderText('PID')),
           Expanded(flex: 5, child: HeaderText('Keterangan')),
-          Expanded(
-            flex: 3,
-            child: HeaderText('Nilai', align: TextAlign.end),
-          ),
+          Expanded(flex: 3, child: HeaderText('Nilai', align: TextAlign.end)),
         ],
       ),
     );

@@ -1,10 +1,14 @@
+import 'package:auto/core/providers/ai_companion_provider.dart';
 import 'package:auto/core/providers/car_status_provider.dart';
 import 'package:auto/core/providers/obd_connection_provider.dart';
+import 'package:auto/core/providers/vehicles_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:auto/features/shared/widgets/my_app_bar.dart';
+
 import '../widgets/garasi.dart';
+
 import 'package:auto/features/shared/widgets/pilihan_koneksi.dart';
 import 'package:auto/features/liveData/screens/live_data_screen.dart';
 import 'package:auto/features/home/widgets/dialog_cara_menghubungkan.dart';
@@ -23,13 +27,15 @@ class SettingsScreen extends StatelessWidget {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent, // Agar ujung melengkungnya terlihat
-      barrierColor: Colors.black.withValues(alpha: 0.5), // Layar belakang jadi gelap
+      barrierColor: Colors.black.withValues(
+        alpha: 0.5,
+      ), // Layar belakang jadi gelap
       builder: (context) {
         return const PilihanKoneksiSheet();
       },
     );
 
-    if (result != null && result.isWifi && context.mounted) {
+    if (result != null && context.mounted) {
       final obd = context.read<ObdConnectionProvider>();
       final carStatus = context.read<CarStatusProvider>();
       await obd.connect(
@@ -38,18 +44,22 @@ class SettingsScreen extends StatelessWidget {
         protocol: result.protocol,
       );
       if (context.mounted) {
+        final activeVehicle = context.read<VehiclesProvider>().activeVehicle;
         carStatus.updateCarStatus(
           hasError: obd.hasCoolantWarning,
           dtcList: const [],
           isConnected: obd.isConnected,
+          healthScore: activeVehicle?.healthScore,
+          healthStatus: activeVehicle?.healthStatus,
         );
       }
     }
   }
 
   Future<void> _openWhatsApp() async {
-    const String phoneNumber = '6281217627226'; 
-    const String message = 'Halo Admin AUTO, saya butuh bantuan terkait aplikasi.';
+    const String phoneNumber = '6281217627226';
+    const String message =
+        'Halo Admin AUTO, saya butuh bantuan terkait aplikasi.';
 
     final Uri url = Uri.parse(
       'https://wa.me/$phoneNumber?text=${Uri.encodeComponent(message)}',
@@ -67,7 +77,7 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: MyAppBar(title: 'Settings'), 
+      appBar: MyAppBar(title: 'Settings'),
       body: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
         child: Column(
@@ -80,14 +90,12 @@ class SettingsScreen extends StatelessWidget {
                   onTap: () {
                     Navigator.push(
                       context,
-                      MaterialPageRoute(
-                        builder: (context) => const Garasi(), 
-                      ),
+                      MaterialPageRoute(builder: (context) => const Garasi()),
                     );
                   },
                 ),
-                  // Fungsi untuk memunculkan modal Koneksi dari bawah
-                
+                // Fungsi untuk memunculkan modal Koneksi dari bawah
+
                 _buildDivider(),
                 _SettingsItem(
                   icon: Icons.cable_outlined,
@@ -116,9 +124,7 @@ class SettingsScreen extends StatelessWidget {
                   onTap: () {
                     Navigator.push(
                       context,
-                      MaterialPageRoute(
-                        builder: (context) => LiveDataScreen(), 
-                      ),
+                      MaterialPageRoute(builder: (context) => LiveDataScreen()),
                     );
                   },
                 ),
@@ -130,7 +136,7 @@ class SettingsScreen extends StatelessWidget {
                     Navigator.push(
                       context,
                       MaterialPageRoute(
-                        builder: (context) => DialogCaraMenghubungkan(), 
+                        builder: (context) => DialogCaraMenghubungkan(),
                       ),
                     );
                   },
@@ -144,7 +150,7 @@ class SettingsScreen extends StatelessWidget {
                   icon: Icons.auto_awesome_outlined,
                   title: 'Tanya Ai',
                   onTap: () {
-                     Navigator.push(
+                    Navigator.push(
                       context,
                       MaterialPageRoute(
                         builder: (context) => const TanyaAiScreen(),
@@ -153,10 +159,16 @@ class SettingsScreen extends StatelessWidget {
                   },
                 ),
                 _buildDivider(),
+                const _AiCompanionToggle(),
+              ],
+            ),
+            const SizedBox(height: 24),
+            _SettingsGroup(
+              children: [
                 _SettingsItem(
                   icon: Icons.support_agent_outlined,
                   title: 'Support',
-                  onTap: () => _openWhatsApp(), 
+                  onTap: () => _openWhatsApp(),
                 ),
                 _buildDivider(),
                 _SettingsItem(
@@ -209,6 +221,47 @@ class _SettingsGroup extends StatelessWidget {
         ],
       ),
       child: Column(children: children),
+    );
+  }
+}
+
+class _AiCompanionToggle extends StatelessWidget {
+  const _AiCompanionToggle();
+
+  @override
+  Widget build(BuildContext context) {
+    final companion = context.watch<AiCompanionProvider>();
+
+    return Material(
+      color: Colors.transparent,
+      child: SwitchListTile.adaptive(
+        title: const Text(
+          'AI Companion',
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w500,
+            color: AppColors.primary,
+          ),
+        ),
+        subtitle: const Text('Tampilkan tombol AI melayang'),
+        value: companion.isEnabled,
+        onChanged: companion.isLoaded
+            ? (enabled) async {
+                try {
+                  await companion.setEnabled(enabled);
+                } on Exception catch (error) {
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Gagal menyimpan pengaturan: $error'),
+                    ),
+                  );
+                }
+              }
+            : null,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+        activeThumbColor: AppColors.primary,
+      ),
     );
   }
 }

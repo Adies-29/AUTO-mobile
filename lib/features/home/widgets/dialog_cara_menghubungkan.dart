@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:auto/core/theme/colors.dart';
 
 class Langkah {
   final String title;
@@ -19,65 +18,45 @@ class DialogCaraMenghubungkan extends StatefulWidget {
   const DialogCaraMenghubungkan({super.key});
 
   @override
-  State<DialogCaraMenghubungkan> createState() => _DialogCaraMenghubungkanState();
+  State<DialogCaraMenghubungkan> createState() =>
+      _DialogCaraMenghubungkanState();
 }
 
 class _DialogCaraMenghubungkanState extends State<DialogCaraMenghubungkan> {
-  // 👇 Ubah default ke false agar Bluetooth yang muncul duluan
-  bool _isWifiSelected = false; 
   int _expandedIndex = -1;
 
-  final List<Langkah> _langkahBluetooth = [
+  final List<Langkah> _langkahWifi = [
     Langkah(
       title: 'Langkah 1',
-      desc: 'Hubungkan OBD anda ke mobil',
-      detail: 'Port OBD-II biasanya terletak di bawah dashboard. Untuk mobil tertentu, lokasinya bisa berbeda',
+      desc: 'Hubungkan adaptor OBD ke mobil',
+      detail: 'Port OBD-II biasanya terletak di bawah dashboard. Untuk mobil tertentu, lokasinya bisa berbeda.',
       images: ['assets/images/car.png', 'assets/images/avanza.png'],
     ),
     Langkah(
       title: 'Langkah 2',
-      desc: 'Aktifkan Bluetooth di ponsel anda',
-      detail: 'Buka pengaturan Bluetooth dan cari device OBD anda. Hubungkan dengan password default',
+      desc: 'Sambungkan ponsel ke Wi-Fi OBD',
+      detail: 'Buka pengaturan Wi-Fi ponsel, pilih jaringan milik adaptor OBD, lalu sambungkan.',
       images: ['assets/images/car.png', 'assets/images/avanza.png'],
     ),
     Langkah(
       title: 'Langkah 3',
-      desc: 'Jalankan aplikasi AUTO',
-      detail: 'Port OBD-II biasanya terletak di bawah dashboard. Untuk mobil tertentu, lokasinya bisa berbeda',
+      desc: 'Buka aplikasi AUTO',
+      detail: 'Pastikan ponsel sudah terhubung ke jaringan Wi-Fi adaptor sebelum memulai koneksi.',
       images: ['assets/images/car.png', 'assets/images/car.png'],
     ),
     Langkah(
       title: 'Langkah 4',
-      desc: 'Hubungkan Mobil Anda',
-      detail: 'Di layar home, tekan tombol "Hubungkan mobil anda"',
+      desc: 'Pilih mobil aktif',
+      detail: 'Di layar Home, pilih mobil yang akan dihubungkan.',
       images: ['assets/images/car.png', 'assets/images/car.png'],
     ),
     Langkah(
       title: 'Langkah 5',
-      desc: 'Pilih metode koneksi',
-      detail: 'Pilih Bluetooth pada jendela yang muncul',
+      desc: 'Hubungkan adaptor melalui Wi-Fi',
+      detail: 'Di layar Home, tekan tombol Hubungkan. Jika diperlukan, masukkan alamat IP dan port adaptor. Default ELM327 Wi-Fi adalah 192.168.0.10 dengan port 35000.',
       images: ['assets/images/car.png', 'assets/images/car.png'],
     ),
   ];
-
-  final List<Langkah> _langkahWifi = [
-    // Saya tambahkan dummy data agar tidak kosong saat toggle ditekan
-    Langkah(
-      title: 'Langkah 1',
-      desc: 'Sambungkan ke Wi-Fi OBD',
-      detail: 'Buka pengaturan Wi-Fi HP dan sambungkan ke jaringan OBD-II',
-      images: ['assets/images/car.png', 'assets/images/car.png'],
-    ),
-    Langkah(
-      title: 'Langkah 2',
-      desc: 'Pilih metode koneksi',
-      detail: 'Pilih Wi-Fi di aplikasi AUTO dan masukkan IP default',
-      images: ['assets/images/car.png', 'assets/images/car.png'],
-    ),
-  ];
-
-  List<Langkah> get _currentLangkah =>
-      _isWifiSelected ? _langkahWifi : _langkahBluetooth;
 
   @override
   Widget build(BuildContext context) {
@@ -103,80 +82,13 @@ class _DialogCaraMenghubungkanState extends State<DialogCaraMenghubungkan> {
       ),
       body: Column(
         children: [
-          // Toggle Bluetooth / Wi-Fi
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Container(
-              height: 44,
-              decoration: BoxDecoration(
-                color: Colors.grey[200],
-                borderRadius: BorderRadius.circular(22),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: GestureDetector(
-                      onTap: () => setState(() {
-                        _isWifiSelected = false;
-                        _expandedIndex = -1;
-                      }),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: _isWifiSelected ? Colors.transparent : AppColors.black,
-                          borderRadius: BorderRadius.circular(22),
-                        ),
-                        alignment: Alignment.center,
-                        child: Text(
-                          'Bluetooth',
-                          style: TextStyle(
-                            color: _isWifiSelected ? AppColors.black : AppColors.white,
-                            fontWeight: FontWeight.w600,
-                            fontFamily: 'Manrope',
-                            fontSize: 14,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: GestureDetector(
-                      onTap: () => setState(() {
-                        _isWifiSelected = true;
-                        _expandedIndex = -1;
-                      }),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: _isWifiSelected ? AppColors.black : Colors.transparent,
-                          borderRadius: BorderRadius.circular(22),
-                        ),
-                        alignment: Alignment.center,
-                        child: Text(
-                          'Wi-Fi',
-                          style: TextStyle(
-                            color: _isWifiSelected ? AppColors.white : AppColors.black,
-                            fontWeight: FontWeight.w600,
-                            fontFamily: 'Manrope',
-                            fontSize: 14,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-
-          // List Langkah-langkah (Di sini 'Expanded' aman karena dibungkus Scaffold)
           Expanded(
             child: ListView.builder(
-              // shrinkWrap tidak perlu karena sudah pakai Expanded
-              itemCount: _currentLangkah.length,
+              itemCount: _langkahWifi.length,
               itemBuilder: (context, index) {
-                final item = _currentLangkah[index];
+                final item = _langkahWifi[index];
                 final isExpanded = _expandedIndex == index;
-                
+
                 return Column(
                   children: [
                     InkWell(
@@ -184,7 +96,10 @@ class _DialogCaraMenghubungkanState extends State<DialogCaraMenghubungkan> {
                         _expandedIndex = isExpanded ? -1 : index;
                       }),
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 16,
+                        ),
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -214,19 +129,24 @@ class _DialogCaraMenghubungkanState extends State<DialogCaraMenghubungkan> {
                               ),
                             ),
                             Icon(
-                              isExpanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+                              isExpanded
+                                  ? Icons.keyboard_arrow_up
+                                  : Icons.keyboard_arrow_down,
                               // 👇 Perbaikan typo AppColors.black87 menjadi Colors.black87 👇
-                              color: Colors.black87, 
+                              color: Colors.black87,
                             ),
                           ],
                         ),
                       ),
                     ),
-                    
+
                     // === KONTEN DETAIL ===
                     if (isExpanded)
                       Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 8,
+                        ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -259,7 +179,9 @@ class _DialogCaraMenghubungkanState extends State<DialogCaraMenghubungkan> {
                                 }).toList(),
                               ),
                             ),
-                            const Divider(height: 32), // Tambahkan garis pembatas di bawah detail
+                            const Divider(
+                              height: 32,
+                            ), // Tambahkan garis pembatas di bawah detail
                           ],
                         ),
                       ),

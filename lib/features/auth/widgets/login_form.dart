@@ -1,14 +1,22 @@
-import 'package:provider/provider.dart';
+import 'dart:async';
+
+import 'package:auto/core/network/api_client.dart';
 import 'package:auto/core/providers/auth_provider.dart';
+import 'package:auto/core/providers/vehicles_provider.dart';
+import 'package:auto/services/auth_service.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:auto/core/theme/spacing.dart';
+import 'package:auto/features/auth/screens/otp_screen.dart';
 import 'package:auto/features/auth/screens/register_screen.dart';
 import 'package:auto/features/auth/widgets/google_sign_in_button.dart';
 import 'package:auto/features/shared/widgets/app_text_field.dart';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 class LoginForm extends StatefulWidget {
-  const LoginForm({super.key});
+  const LoginForm({super.key, this.isRootGate = false});
+
+  final bool isRootGate;
 
   @override
   State<LoginForm> createState() => _LoginFormState();
@@ -21,12 +29,17 @@ class _LoginFormState extends State<LoginForm> {
 
   bool _obscurePassword = true;
   bool _isLoading = false;
+  String? _errorBanner;
 
   String? _validateEmail(String? value) {
     final email = value?.trim() ?? '';
     if (email.isEmpty) return 'Email wajib diisi';
+
     final emailPattern = RegExp(r'^[\w\.\-]+@[\w\-]+\.[\w\.\-]+$');
-    if (!emailPattern.hasMatch(email)) return 'Format email tidak valid';
+    if (!emailPattern.hasMatch(email)) {
+      return 'Format email tidak valid';
+    }
+
     return null;
   }
 
@@ -34,19 +47,44 @@ class _LoginFormState extends State<LoginForm> {
     if (_isLoading) return;
     if (!_formKey.currentState!.validate()) return;
 
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _errorBanner = null;
+    });
+
     try {
       await context.read<AuthProvider>().login(
         _emailController.text.trim(),
         _passwordController.text,
       );
+
       if (!mounted) return;
-      Navigator.pop(context);
+
+      unawaited(context.read<VehiclesProvider>().fetchVehicles());
+
+      if (!widget.isRootGate && Navigator.canPop(context)) {
+        Navigator.pop(context, true);
+      }
     } catch (e) {
       if (!mounted) return;
-      setState(() => _isLoading = false);
+
+      if (e is ApiException && e.statusCode == 403) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => OtpScreen(email: _emailController.text.trim()),
+          ),
+        );
+        return;
+      }
+
+      setState(() {
+        _isLoading = false;
+        _errorBanner = e.toString();
+      });
+
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Login gagal: $e')));
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('Login gagal: $e')));
     }
   }
 
@@ -54,16 +92,47 @@ class _LoginFormState extends State<LoginForm> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        const SnackBar(content: Text('Fitur lupa password belum tersedia')),
+        const SnackBar(
+          content: Text('Hubungi Admin armada AUTO untuk reset password.'),
+        ),
       );
   }
 
-  void _showGoogleInfo() {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(content: Text('Google Sign-In belum tersedia')),
-      );
+  Future<void> _signInWithGoogle() async {
+    if (_isLoading) return;
+
+    setState(() {
+      _isLoading = true;
+      _errorBanner = null;
+    });
+
+    try {
+      final credential = await context.read<AuthService>().signInWithGoogle();
+      if (!mounted || credential == null) return;
+      final idToken = await credential.user?.getIdToken();
+      if (!mounted) return;
+      if (idToken == null || idToken.isEmpty) {
+        throw StateError('Firebase tidak mengembalikan ID token');
+      }
+
+      await context.read<AuthProvider>().loginWithGoogle(idToken);
+      if (!mounted) return;
+
+      unawaited(context.read<VehiclesProvider>().fetchVehicles());
+
+      if (Navigator.canPop(context)) {
+        Navigator.pop(context, true);
+      }
+    } catch (error) {
+      if (!mounted) return;
+      final message = 'Login Google gagal: $error';
+      setState(() => _errorBanner = message);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
   }
 
   void _goToRegister() {
@@ -82,12 +151,49 @@ class _LoginFormState extends State<LoginForm> {
 
   @override
   Widget build(BuildContext context) {
+    final authError = context.watch<AuthProvider>().errorMessage;
+    final visibleError = _errorBanner ?? authError;
+
     return Form(
       key: _formKey,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          GoogleSignInButton(onPressed: _isLoading ? null : _showGoogleInfo),
+          if (visibleError != null) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: AppColors.anomali.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: AppColors.anomali.withValues(alpha: 0.5),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.error_outline,
+                    size: 18,
+                    color: AppColors.anomali,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      visibleError,
+                      style: const TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.white,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
+          GoogleSignInButton(onPressed: _isLoading ? null : _signInWithGoogle),
           const SizedBox(height: 20),
           Row(
             children: [
@@ -150,7 +256,9 @@ class _LoginFormState extends State<LoginForm> {
                   ? 'Tampilkan password'
                   : 'Sembunyikan password',
               onPressed: () {
-                setState(() => _obscurePassword = !_obscurePassword);
+                setState(() {
+                  _obscurePassword = !_obscurePassword;
+                });
               },
               icon: Icon(
                 _obscurePassword

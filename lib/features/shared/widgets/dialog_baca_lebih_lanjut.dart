@@ -56,36 +56,31 @@ class DialogBacaLebihLanjut extends StatelessWidget {
             _buildFeatureItem(
               icon: Icons.troubleshoot_rounded,
               title: 'Diagnostik DTC (Trouble Codes)',
-              description:
-                  'Membaca kode kesalahan dari Engine Control Unit (ECU) mobil Anda. Aplikasi ini mengelompokkannya menjadi 3 status: Terkonfirmasi, Pending, dan Permanent, sehingga Anda tahu mana masalah yang harus segera ditangani.',
+              description: 'Membaca kode kesalahan dari Engine Control Unit (ECU) mobil Anda. Aplikasi ini mengelompokkannya menjadi 3 status: Terkonfirmasi, Pending, dan Permanent, sehingga Anda tahu mana masalah yang harus segera ditangani.',
             ),
-            
+
             _buildFeatureItem(
               icon: Icons.speed_rounded,
               title: 'Pemantauan Live Data',
-              description:
-                  'Melihat data sensor secara real-time langsung dari mesin. Pantau putaran mesin (RPM), suhu cairan pendingin, tegangan aki (Voltase), kecepatan, dan sensor lainnya selama berkendara.',
+              description: 'Melihat data sensor secara real-time langsung dari mesin. Pantau putaran mesin (RPM), suhu cairan pendingin, tegangan aki (Voltase), kecepatan, dan sensor lainnya selama berkendara.',
             ),
 
             _buildFeatureItem(
               icon: Icons.smart_toy_rounded,
               title: 'Asisten Cerdas (Tanya AI)',
-              description:
-                  'Bingung dengan kode error yang muncul? Fitur Tanya AI akan menganalisis kode DTC secara otomatis. AI akan memberikan penjelasan mengenai penyebab kerusakan dan saran tindakan yang harus dilakukan.',
+              description: 'Bingung dengan kode error yang muncul? Fitur Tanya AI akan menganalisis kode DTC secara otomatis. AI akan memberikan penjelasan mengenai penyebab kerusakan dan saran tindakan yang harus dilakukan.',
             ),
 
             _buildFeatureItem(
               icon: Icons.manage_search_rounded,
               title: 'Pencarian Referensi Instan',
-              description:
-                  'Jika Anda ingin riset lebih dalam, fitur "Cari Informasi" akan membawa Anda langsung ke Google Search dengan kata kunci spesifik sesuai kode DTC yang terdeteksi.',
+              description: 'Jika Anda ingin riset lebih dalam, fitur "Cari Informasi" akan membawa Anda langsung ke Google Search dengan kata kunci spesifik sesuai kode DTC yang terdeteksi.',
             ),
 
             _buildFeatureItem(
               icon: Icons.history_rounded,
               title: 'Histori Pemindaian & Garasi',
-              description:
-                  'Simpan profil kendaraan Anda dan lacak riwayat (History) kerusakan dari waktu ke waktu. Membantu Anda memantau apakah suatu masalah bersifat berulang atau sudah teratasi.',
+              description: 'Simpan profil kendaraan Anda dan lacak riwayat (History) kerusakan dari waktu ke waktu. Membantu Anda memantau apakah suatu masalah bersifat berulang atau sudah teratasi.',
             ),
 
             const SizedBox(height: 24),
@@ -104,7 +99,7 @@ class DialogBacaLebihLanjut extends StatelessWidget {
                   ),
                 ),
                 child: const Text(
-                  'Siap Digunakan',
+                  'Saya Paham',
                   style: TextStyle(
                     fontFamily: 'Manrope',
                     fontSize: 15,
@@ -138,11 +133,7 @@ class DialogBacaLebihLanjut extends StatelessWidget {
               color: Colors.black.withValues(alpha: 0.05),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Icon(
-              icon,
-              color: AppColors.primary,
-              size: 24,
-            ),
+            child: Icon(icon, color: AppColors.primary, size: 24),
           ),
           const SizedBox(width: 16),
           // Teks

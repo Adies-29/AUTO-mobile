@@ -1,11 +1,12 @@
 import 'package:auto/core/obd/obd_connection_settings.dart';
 import 'package:auto/core/providers/obd_connection_provider.dart';
+import 'package:auto/core/providers/vehicles_provider.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
-/// Bottom sheet for configuring OBD-II Wi-Fi adapter, backend endpoint, vehicle UUID,
+/// Bottom sheet for configuring OBD-II Wi-Fi adapter, backend endpoint, active vehicle,
 /// Android dual-network socket binding, and viewing raw ELM327 command logs.
 class ObdConfigSheet extends StatefulWidget {
   const ObdConfigSheet({super.key});
@@ -42,6 +43,7 @@ class _ObdConfigSheetState extends State<ObdConfigSheet> {
   late final TextEditingController _portController;
   late final TextEditingController _backendUrlController;
   late final TextEditingController _vehicleIdController;
+  late String _selectedVehicleId;
   late bool _bindWifiSocket;
   bool _saving = false;
 
@@ -49,10 +51,14 @@ class _ObdConfigSheetState extends State<ObdConfigSheet> {
   void initState() {
     super.initState();
     final settings = context.read<ObdConnectionProvider>().settings;
+    final vehiclesProvider = context.read<VehiclesProvider>();
+    final initialVehicleId = vehiclesProvider.activeVehicle?.id ?? settings.vehicleId;
+
     _ipController = TextEditingController(text: settings.obdIp);
     _portController = TextEditingController(text: settings.obdPort.toString());
     _backendUrlController = TextEditingController(text: settings.backendBaseUrl);
-    _vehicleIdController = TextEditingController(text: settings.vehicleId);
+    _selectedVehicleId = initialVehicleId;
+    _vehicleIdController = TextEditingController(text: initialVehicleId);
     _bindWifiSocket = settings.bindWifiSocket;
   }
 
@@ -70,15 +76,24 @@ class _ObdConfigSheetState extends State<ObdConfigSheet> {
 
     setState(() => _saving = true);
     try {
-      final provider = context.read<ObdConnectionProvider>();
-      final next = provider.settings.copyWith(
+      final obdProvider = context.read<ObdConnectionProvider>();
+      final vehiclesProvider = context.read<VehiclesProvider>();
+      final effectiveVehicleId = vehiclesProvider.vehicles.isNotEmpty
+          ? _selectedVehicleId
+          : _vehicleIdController.text.trim();
+
+      if (vehiclesProvider.vehicles.any((v) => v.id == effectiveVehicleId)) {
+        await vehiclesProvider.selectActiveVehicleById(effectiveVehicleId);
+      }
+
+      final next = obdProvider.settings.copyWith(
         obdIp: _ipController.text.trim(),
         obdPort: int.parse(_portController.text.trim()),
         backendBaseUrl: _backendUrlController.text.trim(),
-        vehicleId: _vehicleIdController.text.trim(),
+        vehicleId: effectiveVehicleId,
         bindWifiSocket: _bindWifiSocket,
       );
-      await provider.updateSettings(next);
+      await obdProvider.updateSettings(next);
 
       if (!mounted) return;
       Navigator.pop(context);
@@ -93,11 +108,16 @@ class _ObdConfigSheetState extends State<ObdConfigSheet> {
   }
 
   void _resetDefaults() {
+    final vehicles = context.read<VehiclesProvider>().vehicles;
+    final fallbackId = vehicles.isNotEmpty
+        ? vehicles.first.id
+        : ObdConnectionSettings.defaultVehicleId;
     setState(() {
       _ipController.text = ObdConnectionSettings.defaultObdIp;
       _portController.text = ObdConnectionSettings.defaultObdPort.toString();
-      _backendUrlController.text = ObdConnectionSettings.defaultBackendBaseUrl;
-      _vehicleIdController.text = ObdConnectionSettings.defaultVehicleId;
+      _backendUrlController.text = ObdConnectionSettings.platformDefaultBackendBaseUrl;
+      _selectedVehicleId = fallbackId;
+      _vehicleIdController.text = fallbackId;
       _bindWifiSocket = true;
     });
   }
@@ -105,6 +125,9 @@ class _ObdConfigSheetState extends State<ObdConfigSheet> {
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final vehicles = context.watch<VehiclesProvider>().vehicles;
+    final dropdownValue =
+        vehicles.any((v) => v.id == _selectedVehicleId) ? _selectedVehicleId : (vehicles.isNotEmpty ? vehicles.first.id : null);
 
     return Container(
       padding: EdgeInsets.fromLTRB(24, 12, 24, 24 + bottomInset),
@@ -192,7 +215,7 @@ class _ObdConfigSheetState extends State<ObdConfigSheet> {
               _ConfigTextField(
                 controller: _backendUrlController,
                 label: 'Backend Base URL',
-                hint: 'http://10.0.2.2:3000',
+                hint: ObdConnectionSettings.platformDefaultBackendBaseUrl,
                 keyboardType: TextInputType.url,
                 validator: (v) {
                   final val = v?.trim() ?? '';
@@ -202,14 +225,112 @@ class _ObdConfigSheetState extends State<ObdConfigSheet> {
                   return null;
                 },
               ),
-              const SizedBox(height: 12),
-              _ConfigTextField(
-                controller: _vehicleIdController,
-                label: 'Vehicle UUID',
-                hint: ObdConnectionSettings.defaultVehicleId,
-                validator: (v) =>
-                    (v == null || v.trim().length < 8) ? 'UUID tidak valid' : null,
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  ActionChip(
+                    label: const Text(
+                      'Localhost (Desktop/Web)',
+                      style: TextStyle(fontSize: 11, fontFamily: 'Manrope'),
+                    ),
+                    onPressed: () {
+                      _backendUrlController.text = 'http://localhost:3000';
+                    },
+                  ),
+                  ActionChip(
+                    label: const Text(
+                      'Emulator Android (10.0.2.2)',
+                      style: TextStyle(fontSize: 11, fontFamily: 'Manrope'),
+                    ),
+                    onPressed: () {
+                      _backendUrlController.text = 'http://10.0.2.2:3000';
+                    },
+                  ),
+                ],
               ),
+              const SizedBox(height: 4),
+              const Text(
+                'HP fisik Android? Isi IP Wi-Fi komputer (mis. http://192.168.100.65:3000).',
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 10,
+                  color: AppColors.secondary,
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (vehicles.isNotEmpty) ...[
+                DropdownButtonFormField<String>(
+                  initialValue: dropdownValue,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: 'Mobil Aktif (dari Garasi)',
+                    labelStyle: const TextStyle(fontSize: 12, color: AppColors.secondary),
+                    floatingLabelBehavior: FloatingLabelBehavior.always,
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(color: Colors.grey[300]!),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: AppColors.black, width: 1.5),
+                    ),
+                  ),
+                  items: vehicles
+                      .map(
+                        (v) => DropdownMenuItem<String>(
+                          value: v.id,
+                          child: Text(
+                            '${v.displayName} • ${v.licensePlate}',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontFamily: 'Manrope',
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (value) {
+                    if (value != null) {
+                      setState(() {
+                        _selectedVehicleId = value;
+                        _vehicleIdController.text = value;
+                      });
+                    }
+                  },
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Vehicle UUID: ${dropdownValue ?? _selectedVehicleId}',
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 10,
+                    color: AppColors.secondary,
+                  ),
+                ),
+              ] else ...[
+                _ConfigTextField(
+                  controller: _vehicleIdController,
+                  label: 'Vehicle UUID (Fallback Offline)',
+                  hint: ObdConnectionSettings.defaultVehicleId,
+                  validator: (v) =>
+                      (v == null || v.trim().length < 8) ? 'UUID tidak valid' : null,
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Daftar garasi belum termuat. Masuk akun & buka Garasi untuk memilih mobil secara otomatis.',
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 10,
+                    color: AppColors.secondary,
+                  ),
+                ),
+              ],
               const SizedBox(height: 8),
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
