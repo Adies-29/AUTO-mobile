@@ -1,12 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:auto/core/network/api_client.dart';
+import 'package:auto/core/providers/ai_chat_provider.dart';
+import 'package:auto/core/providers/auth_provider.dart';
+import 'package:auto/core/providers/vehicles_provider.dart';
 import 'package:auto/core/theme/colors.dart';
 import 'package:auto/features/diagnostic/screens/models/dtc_model.dart';
 import 'package:auto/features/shared/widgets/ai%20companion/auri_character.dart';
 import 'package:auto/features/shared/widgets/ai%20companion/auri_controller.dart';
 
 class TanyaAiScreen extends StatefulWidget {
-  final DtcModel? dtcContext; // Jika null, berarti mode umum (dari Settings)
+  final DtcModel? dtcContext; // Dipertahankan untuk kompatibilitas; v1 selalu mode umum.
 
   const TanyaAiScreen({super.key, this.dtcContext});
 
@@ -14,79 +18,135 @@ class TanyaAiScreen extends StatefulWidget {
   State<TanyaAiScreen> createState() => _TanyaAiScreenState();
 }
 
+class _ChatBubbleData {
+  const _ChatBubbleData({
+    required this.text,
+    required this.isUser,
+    this.isError = false,
+    this.retryQuestion,
+  });
+
+  final String text;
+  final bool isUser;
+  final bool isError;
+  final String? retryQuestion;
+}
+
 class _TanyaAiScreenState extends State<TanyaAiScreen> {
+  static const String _contextKey = 'umum';
+
   final TextEditingController _controller = TextEditingController();
   final ScrollController _scrollController = ScrollController();
-  final List<Map<String, dynamic>> _messages = [];
+  final List<_ChatBubbleData> _messages = [];
+  List<ChatHistoryMessage> _history = [];
   late final AuriController _auriController;
+  String? _userId;
+  bool _isSending = false;
+  bool _isLoadingHistory = true;
 
   @override
   void initState() {
     super.initState();
     _auriController = context.read<AuriController>();
-    _auriController.react();
-    _initializeChat();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _auriController.react();
+    });
+    _userId = context.read<AuthProvider>().user?.id;
+    _loadHistory();
   }
 
-  void _initializeChat() {
-    _messages.add({'isUser': false, 'text': AuriController.greeting});
-    if (widget.dtcContext != null) {
-      // Mode DTC (Dipanggil dari halaman Error/Diagnostic)
-      _messages.add({
-        'isUser': false,
-        'text':
-            'Halo! Saya melihat Anda ingin bertanya tentang kode **${widget.dtcContext!.code}** (${widget.dtcContext!.title}).\n\n'
-            'Berdasarkan sistem OBD-II, kode ini menandakan: *${widget.dtcContext!.description}*.\n\n'
-            'Apa yang ingin Anda ketahui lebih lanjut tentang kerusakan ini? (Misal: penyebabnya, atau cara memperbaikinya)',
-      });
-    }
-  }
-
-  void _sendMessage(String text) {
-    if (text.trim().isEmpty) return;
-
+  Future<void> _loadHistory() async {
+    final chatProvider = context.read<AiChatProvider>();
+    final history = await chatProvider.loadHistory(_userId, _contextKey);
+    if (!mounted) return;
     setState(() {
-      // Tambahkan pesan user
-      _messages.add({'isUser': true, 'text': text});
-      _controller.clear();
-    });
-
-    _scrollToBottom();
-
-    // Simulasi AI sedang mengetik dan membalas (Delay 1.5 detik)
-    Future.delayed(const Duration(milliseconds: 1500), () {
-      if (mounted) {
-        setState(() {
-          _messages.add({'isUser': false, 'text': _generateAiResponse(text)});
-        });
-        _scrollToBottom();
+      _history = history;
+      _messages.addAll(
+        history.map(
+          (message) => _ChatBubbleData(
+            text: message.content,
+            isUser: message.isUser,
+          ),
+        ),
+      );
+      if (_messages.isEmpty) {
+        _messages.add(
+          const _ChatBubbleData(text: AuriController.greeting, isUser: false),
+        );
       }
+      _isLoadingHistory = false;
     });
+    _scrollToBottom();
   }
 
-  // Simulasi balasan AI (Karena belum menggunakan API OpenAI/Gemini)
-  String _generateAiResponse(String userQuery) {
-    final query = userQuery.toLowerCase();
+  Future<void> _sendMessage(String text) async {
+    final question = text.trim();
+    if (question.isEmpty || _isSending || _isLoadingHistory) return;
+    _controller.clear();
+    setState(() {
+      _messages.add(_ChatBubbleData(text: question, isUser: true));
+    });
+    _scrollToBottom();
+    await _requestReply(question);
+  }
 
-    // Jika mode DTC
-    if (widget.dtcContext != null) {
-      if (query.contains('penyebab') || query.contains('kenapa')) {
-        final causes =
-            widget.dtcContext!.possibleCauses?.join('\n- ') ??
-            'Tidak diketahui';
-        return 'Berdasarkan data diagnostik, penyebab umum dari kode ${widget.dtcContext!.code} adalah:\n- $causes';
-      } else if (query.contains('solusi') ||
-          query.contains('perbaiki') ||
-          query.contains('mengatasi')) {
-        final actions =
-            widget.dtcContext!.suggestedActions?.join('\n- ') ??
-            'Segera bawa ke bengkel terdekat.';
-        return 'Berikut adalah tindakan yang disarankan:\n- $actions';
+  Future<void> _retry(String question) async {
+    if (_isSending || _isLoadingHistory) return;
+    setState(() {
+      if (_messages.isNotEmpty && _messages.last.isError) {
+        _messages.removeLast();
       }
-    }
+    });
+    await _requestReply(question);
+  }
 
-    // Jawaban Default (Mode Umum atau pertanyaan tak dikenal)
-    return 'Pertanyaan yang bagus! Sayangnya saya masih dalam tahap pengembangan dan belum bisa menganalisis pertanyaan spesifik tersebut secara langsung. Namun, Anda bisa memeriksa bagian "Diagnostic" untuk melihat kode error (DTC) yang terdeteksi pada mobil Anda.';
+  Future<void> _requestReply(String question) async {
+    final chatProvider = context.read<AiChatProvider>();
+    final vehicleId = context.read<VehiclesProvider>().activeVehicle?.id;
+    setState(() => _isSending = true);
+
+    try {
+      final reply = await chatProvider.sendMessage(
+        question: question,
+        history: _history,
+        vehicleId: vehicleId,
+      );
+      final nextHistory = [
+        ..._history,
+        ChatHistoryMessage(role: 'user', content: question),
+        ChatHistoryMessage(role: 'assistant', content: reply),
+      ];
+      final trimmedHistory = nextHistory.length > AiChatProvider.maxHistoryMessages
+          ? nextHistory.sublist(
+              nextHistory.length - AiChatProvider.maxHistoryMessages,
+            )
+          : nextHistory;
+      await chatProvider.saveHistory(_userId, _contextKey, trimmedHistory);
+      if (!mounted) return;
+      setState(() {
+        _history = trimmedHistory;
+        _messages.add(_ChatBubbleData(text: reply, isUser: false));
+        _isSending = false;
+      });
+      _scrollToBottom();
+    } catch (e) {
+      if (!mounted) return;
+      final message = e is ApiException && e.message.trim().isNotEmpty
+          ? e.message
+          : 'Gagal mendapatkan jawaban. Coba lagi.';
+      setState(() {
+        _messages.add(
+          _ChatBubbleData(
+            text: message,
+            isUser: false,
+            isError: true,
+            retryQuestion: question,
+          ),
+        );
+        _isSending = false;
+      });
+      _scrollToBottom();
+    }
   }
 
   void _scrollToBottom() {
@@ -112,6 +172,7 @@ class _TanyaAiScreenState extends State<TanyaAiScreen> {
   @override
   Widget build(BuildContext context) {
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final canSend = !_isSending && !_isLoadingHistory;
     return Scaffold(
       backgroundColor: const Color(
         0xFFF7F9FC,
@@ -173,11 +234,12 @@ class _TanyaAiScreenState extends State<TanyaAiScreen> {
             child: ListView.builder(
               controller: _scrollController,
               padding: const EdgeInsets.all(16),
-              itemCount: _messages.length,
+              itemCount: _messages.length + (_isSending ? 1 : 0),
               itemBuilder: (context, index) {
-                final msg = _messages[index];
-                final isUser = msg['isUser'] as bool;
-                return _buildChatBubble(msg['text'], isUser);
+                if (index >= _messages.length) {
+                  return _buildTypingBubble();
+                }
+                return _buildChatBubble(_messages[index]);
               },
             ),
           ),
@@ -202,9 +264,17 @@ class _TanyaAiScreenState extends State<TanyaAiScreen> {
                 children: [
                   Expanded(
                     child: TextField(
+                      key: const ValueKey('tanya-ai-input'),
                       controller: _controller,
                       textInputAction: TextInputAction.send,
                       onSubmitted: _sendMessage,
+                      maxLength: 2000,
+                      buildCounter: (
+                        context, {
+                        required currentLength,
+                        required isFocused,
+                        required maxLength,
+                      }) => null,
                       decoration: InputDecoration(
                         hintText: 'Tanyakan sesuatu...',
                         hintStyle: const TextStyle(
@@ -226,11 +296,14 @@ class _TanyaAiScreenState extends State<TanyaAiScreen> {
                   ),
                   const SizedBox(width: 8),
                   GestureDetector(
-                    onTap: () => _sendMessage(_controller.text),
+                    key: const ValueKey('tanya-ai-send'),
+                    onTap: canSend ? () => _sendMessage(_controller.text) : null,
                     child: Container(
                       padding: const EdgeInsets.all(12),
-                      decoration: const BoxDecoration(
-                        color: AppColors.blueAccent,
+                      decoration: BoxDecoration(
+                        color: canSend
+                            ? AppColors.blueAccent
+                            : AppColors.blueAccent.withValues(alpha: 0.4),
                         shape: BoxShape.circle,
                       ),
                       child: const Icon(
@@ -249,8 +322,44 @@ class _TanyaAiScreenState extends State<TanyaAiScreen> {
     );
   }
 
+  Widget _buildTypingBubble() {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 16),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: const BorderRadius.only(
+            topLeft: Radius.circular(16),
+            topRight: Radius.circular(16),
+            bottomRight: Radius.circular(16),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.03),
+              blurRadius: 5,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: const Text(
+          'Mencari jawaban...',
+          style: TextStyle(
+            fontFamily: 'Manrope',
+            fontSize: 14,
+            fontStyle: FontStyle.italic,
+            color: Colors.black54,
+          ),
+        ),
+      ),
+    );
+  }
+
   // Widget untuk Bubble Chat
-  Widget _buildChatBubble(String text, bool isUser) {
+  Widget _buildChatBubble(_ChatBubbleData msg) {
+    final isUser = msg.isUser;
+    final isError = msg.isError;
     return Align(
       alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
@@ -260,7 +369,11 @@ class _TanyaAiScreenState extends State<TanyaAiScreen> {
         ),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
-          color: isUser ? AppColors.blueAccent : Colors.white,
+          color: isUser
+              ? AppColors.blueAccent
+              : isError
+              ? const Color(0xFFFFF1F1)
+              : Colors.white,
           borderRadius: BorderRadius.only(
             topLeft: const Radius.circular(16),
             topRight: const Radius.circular(16),
@@ -275,14 +388,42 @@ class _TanyaAiScreenState extends State<TanyaAiScreen> {
             ),
           ],
         ),
-        child: Text(
-          text,
-          style: TextStyle(
-            fontFamily: 'Manrope',
-            fontSize: 14,
-            height: 1.4,
-            color: isUser ? Colors.white : Colors.black87,
-          ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              msg.text,
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 14,
+                height: 1.4,
+                color: isUser
+                    ? Colors.white
+                    : isError
+                    ? const Color(0xFFB3261E)
+                    : Colors.black87,
+              ),
+            ),
+            if (isError && msg.retryQuestion != null) ...[
+              const SizedBox(height: 4),
+              TextButton(
+                key: const ValueKey('tanya-ai-retry'),
+                onPressed: _isSending
+                    ? null
+                    : () => _retry(msg.retryQuestion!),
+                style: TextButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Text(
+                  'Coba lagi',
+                  style: TextStyle(fontFamily: 'Manrope'),
+                ),
+              ),
+            ],
+          ],
         ),
       ),
     );

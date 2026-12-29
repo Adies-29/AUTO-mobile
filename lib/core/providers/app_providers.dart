@@ -8,6 +8,7 @@ import 'package:auto/features/shared/widgets/ai%20companion/auri_iseng.dart';
 import 'package:auto/features/shared/widgets/ai%20companion/auri_kondisi.dart';
 
 import '../network/api_client.dart';
+import 'ai_chat_provider.dart';
 import 'ai_companion_provider.dart';
 import 'auth_provider.dart';
 import 'car_status_provider.dart';
@@ -39,6 +40,9 @@ List<SingleChildWidget> buildAppProviders({
     Provider<ApiClient>(
       create: (_) => ApiClient(),
       dispose: (_, client) => client.dispose(),
+    ),
+    ChangeNotifierProvider<AiChatProvider>(
+      create: (context) => AiChatProvider(apiClient: context.read<ApiClient>()),
     ),
     ChangeNotifierProvider<ObdConnectionProvider>(
       lazy: false,
